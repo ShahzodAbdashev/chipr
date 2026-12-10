@@ -63,6 +63,15 @@ class Timeline:
             prev_end = acc
         return prev_end if snap == "prev" else None
 
+    def to_src(self, t: float) -> float | None:
+        """Output second -> source second, None past the end."""
+        acc = 0.0
+        for s in self.segs:
+            if t <= acc + s.out_len:
+                return min(s.end, s.start + (t - acc) * s.rate)
+            acc += s.out_len
+        return None
+
     def span(self, a: float, b: float) -> tuple[float, float] | None:
         """Output range for source range a..b, or None if all of it was cut."""
         oa, ob = self.to_out(a, "next"), self.to_out(b, "prev")

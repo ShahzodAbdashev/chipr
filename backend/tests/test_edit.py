@@ -179,6 +179,32 @@ def test_animation_cap_counts_the_edited_length():
     assert "at most 3 in total" in planner.enhance_prompt(words, cuts, [], 120.0)
 
 
+def test_render_rechecks_animation_length_and_cap_on_the_kept_draft():
+    # issue #57: 90 s raw; the user keeps two proposed cuts -> 83.7 s draft -> cap 3 (2/min)
+    def card(op_id, kind, a, b, conf, decision="keep", mode="proposed"):
+        o = op(kind, a, b, mode=mode, decision=decision)
+        o.op_id, o.confidence = op_id, conf
+        return o
+
+    ops = [op("cut", 10.5, 11.8, mode="proposed", decision="keep"), op("cut", 49, 54, mode="proposed", decision="keep"),
+           card("a", "number", 10, 12, 0.6),  # 2 s card, the kept cut leaves 0.5 s of it in the draft
+           card("b", "title", 20, 24, 0.9), card("c", "term", 30, 35, 0.7),
+           card("e", "note", 50, 53, 0.5),  # all of it was cut
+           card("d", "term", 40, 45, 0.95, decision=None, mode="auto"),  # not kept by the user: loses the cap
+           card("x", "term", 60, 65, 0.99, decision="undo")]  # undone: not in the video, not counted
+    built, dropped = planner.fit_animations(ops, 90.0)
+    assert dropped == [{"op_id": "e", "kind": "note", "why": "its words were cut"},
+                       {"op_id": "d", "kind": "term", "why": "over the limit of 3 for a 84 s draft"}]
+    tl = timeline.build(built, 90.0, frozenset(overlays.TEMPLATES))
+    a = next(o for o in tl.overlays if o.kind == "number")
+    assert a.end == pytest.approx(13.3) and tl.span(a.start, a.end) == pytest.approx((10.0, 12.0))  # 2 s in the draft
+    assert ops[2].end == 12  # the op itself is never changed
+    assert [o.kind for o in tl.overlays] == ["number", "title", "term"]
+    # no room left: a 3 s note 1 s before the end is dropped, not cut short
+    late = [card("n", "note", 88.5, 90, 0.8)]
+    assert planner.fit_animations(late, 90.0)[1] == [{"op_id": "n", "kind": "note", "why": "shorter than 3 s and the video ends"}]
+
+
 def test_animation_never_starts_or_ends_on_a_cut_word():
     # issue #27: the anchor word was cut, the card started over the next kept sentence
     cut = Op("cut", 4.9, 7.7, "restart", 0.9, "auto")  # words 5, 6, 7 gone

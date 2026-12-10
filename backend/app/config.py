@@ -1,3 +1,4 @@
+from datetime import datetime
 from pathlib import Path
 
 from pydantic import model_validator
@@ -34,6 +35,10 @@ class Settings(BaseSettings):
     # Cut rules (see CLAUDE.md): long pause = 0.8 s+, keep 0.2 s padding each side.
     min_pause_s: float = 0.8
     pause_pad_s: float = 0.2
+
+    # Learning from keep/undo (services/calibration.py): off in e2e/verify runs; since = ignore older decisions
+    calibration_enabled: bool = True
+    calibration_since: datetime | None = None
 
     @model_validator(mode="after")
     def _llm_backend_fits_env(self) -> "Settings":

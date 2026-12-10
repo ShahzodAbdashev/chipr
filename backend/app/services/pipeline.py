@@ -295,7 +295,8 @@ async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], s
                               0.9, "auto", "captions", {}, {"words": len(words)}))
             await emit("music", "skipped", 100, "Not built yet")
 
-            calib = await calibration.load(s)  # confidences and modes from past keep/undo decisions (#39)
+            # confidences and modes from past keep/undo decisions (#39)
+            calib = await calibration.load(s, settings.calibration_since) if settings.calibration_enabled else {}
             ops = [calibration.adjust(op, calib) for op in ops]
             for i, op in enumerate(ops, 1):
                 s.add(EditOp(project_id=project_id, op_id=f"op{i}", agent=op.agent, kind=op.kind,
@@ -370,7 +371,8 @@ async def render_project(s: AsyncSession, p: Project, settings: Settings, which:
         try:
             assert p.meta is not None and p.duration is not None
             fps = frame_rate(p.meta)
-            tl = timeline.build(p.ops, p.duration, OVERLAY_KINDS, float(Fraction(fps)))
+            ops, dropped = planner.fit_animations(p.ops, p.duration, float(Fraction(fps)))  # #57
+            tl = timeline.build(ops, p.duration, OVERLAY_KINDS, float(Fraction(fps)))
             audio = d / ("clean.wav" if tl.voice and (d / "clean.wav").is_file() else "audio48k.wav")
             measured: dict = next((o.signals.get("audio", {}) for o in p.ops if o.kind == "voice"), {})
             if measured.get("lufs", 0) < -60:  # muted mic: treat as no sound
@@ -378,7 +380,8 @@ async def render_project(s: AsyncSession, p: Project, settings: Settings, which:
             dur = await render.render(tl, load_words(d), d / src, audio if audio.is_file() else None, d / out,
                                       p.meta["width"], p.meta["height"], fps, settings.fonts_dir, max_h, crf,
                                       load_faces(d), aspect, progress)
-            state = {"state": "ready", "version": version, "duration": round(dur, 2), "file": out}
+            state = {"state": "ready", "version": version, "duration": round(dur, 2), "file": out,
+                     "animations_dropped": dropped}  # [{op_id, kind, why}]: the UI says how many and why
             if which == "draft":
                 report = dict(p.report or {})
                 report["length"] = {"raw": round(p.duration, 2), "draft": round(dur, 2), "saved": round(p.duration - dur, 2),

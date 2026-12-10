@@ -113,6 +113,7 @@ Tables in `app/db.py` (schema changes only through Alembic):
 - `project`: filename, status, duration, `meta` (ffprobe), `report` (analysis JSON), `renders` (draft / export / export_916: state, version, duration). There is no plan snapshot table: Draft N is version N of the draft render, built from the ops and decisions at that moment.
 - `edit_op`: one row per op, written once by the pipeline (a retry replaces them all). Each op has `op_id`, `agent`, `kind`, range, `params`, `why`, `confidence`, `mode` (auto/proposed), `signals`, and `decision` (keep/undo/null, the latest one).
 - `decision_log`: append-only, one row per keep/undo with the op's `signals`. **Log every decision with the signals behind the op.** This is training data for later tuning.
+- Calibration (`services/calibration.py`) learns modes from `decision_log` + untouched applied ops of exported projects (implicit keeps): demote only if the undo rate's Wilson lower bound is above 40 %, promote only if the keep rate's is above 85 % (20+ decisions). e2e and verify-chipr run with `CALIBRATION_ENABLED=false`; `CALIBRATION_SINCE=<ISO date>` ignores older rows (never delete them); `scripts/calibration_stats.py [--since]` shows the effect.
 - `job_event`: `{project_id, step, status, pct, message}` for the progress screen. Replayable after reconnect (SSE `Last-Event-ID`).
 
 ## Repo layout

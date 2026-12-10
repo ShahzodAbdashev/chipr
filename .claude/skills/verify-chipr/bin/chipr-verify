@@ -30,7 +30,7 @@ borrow() {
 
 start_api() {
   cd "$ROOT/backend"
-  DATABASE_URL=$DB_URL DATA_DIR=$RUN/data LLM_BACKEND=$(cat "$RUN/llm") CORS_ORIGINS="[\"http://localhost:$WEB_PORT\"]" \
+  DATABASE_URL=$DB_URL DATA_DIR=$RUN/data LLM_BACKEND=$(cat "$RUN/llm") CALIBRATION_ENABLED=false CORS_ORIGINS="[\"http://localhost:$WEB_PORT\"]" \
     nohup .venv/bin/uvicorn app.main:app --port $API_PORT >> "$RUN/api.log" 2>&1 < /dev/null & echo $! > "$RUN/api.pid"
 }
 
