@@ -1,0 +1,10 @@
+# gitleaks (CI job "Secrets"): default rules, minus the fake one-letter keys tests pass to Settings.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "fake API keys in tests, e.g. anthropic_api_key=\"k\""
+condition = "AND"
+regexTarget = "line"
+regexes = ['''api_key="k?"''']
+paths = ['''^backend/tests/''']
