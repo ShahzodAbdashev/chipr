@@ -26,6 +26,7 @@ test('upload → analyze → review → update draft → report → export', asy
   await expect(page.getByText('Silent intro', { exact: false }).first()).toBeVisible()
   await expect(page.getByText('Cleaned and leveled your voice')).toBeVisible()
   await expect(page.getByText(/0 to review/)).toBeVisible() // only suggestions need review; rule cuts are applied
+  await expect(page.getByText(/Lesson 04|Tired stickman|Pop title · REST API|Calm tech loop/)).toHaveCount(0) // no mock data (#12–#14)
   const video = page.locator('video')
   await expect(video).toHaveAttribute('src', /draft\.mp4\?v=1$/)
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState), { timeout: 30_000 }).toBeGreaterThan(0)

@@ -3,6 +3,10 @@
 How one video moves through the system, what each step must produce, and how we check it works.
 Product rules and stack live in `CLAUDE.md`. This file is the build checklist.
 
+> **Status: plan.** The pass checks and the worked example below are targets, not a description of the code.
+> What is built, and how it really works, is in `CLAUDE.md` ("Context so far", "Architecture") and
+> `backend/app/services/pipeline.py`. Where the code differs today, the step says so in *Now:*.
+
 ## 0. Before writing backend code
 
 - [ ] Claude Console account, $20 credits, auto-reload on, API key in `.env`
@@ -25,6 +29,7 @@ A step can be re-run alone without redoing earlier steps.
 | Input | Video file from the browser (MP4, MOV, WEBM, up to 2 GB) |
 | Does | Resumable upload (tus) to R2, create `project` + `job` |
 | Output | `projects/{id}/source.mp4`, job id returned to browser |
+| Now | One multipart POST to local disk (`data/projects/{id}/source`); the project id is the job id |
 | Check | Kill the network at 50%, resume, file hash matches |
 
 ### Step 1 · Ingest
@@ -33,6 +38,7 @@ A step can be re-run alone without redoing earlier steps.
 | Input | `source.mp4` |
 | Does | ffprobe metadata, 720p proxy, thumbnail sprite, waveform, audio WAV (16 kHz mono for analysis, 48 kHz for cleanup) |
 | Output | `meta.json`, `proxy.mp4`, `sprite.jpg`, `waveform.json`, `audio16k.wav`, `audio48k.wav` |
+| Now | `project.meta`, `proxy.mp4`, `audio16k.wav`, `audio48k.wav`; no sprite or waveform yet |
 | Check | Proxy plays in Chrome and Safari; duration matches source within 0.1 s |
 
 ### Step 2a · Speech (Speech agent)
@@ -47,7 +53,8 @@ A step can be re-run alone without redoing earlier steps.
 | | |
 |---|---|
 | Input | `audio48k.wav` |
-| Does | Measure noise, loudness, clipping; DeepFilterNet cleanup; loudnorm to -16 LUFS |
+| Does | Measure noise, hum, loudness, clipping; fix only what was found; loudnorm to -16 LUFS |
+| Now | ffmpeg highpass, hum notches and `afftdn` (`quality.voice_chain`); DeepFilterNet after a comparison on the test set |
 | Output | `clean.wav`, `audio_quality.json` |
 | Check | Clean file same length as source; noisy test clip sounds clearly better; no voice cut-off |
 
@@ -57,6 +64,7 @@ A step can be re-run alone without redoing earlier steps.
 | Input | `proxy.mp4` |
 | Does | 2 frames/s: face present + position, motion amount, scene change, blur, brightness; classify video type (talking head / screen / mixed) |
 | Output | `visual.json` per frame |
+| Now | Motion + brightness (`media.visual_signals`) and per-second `faces.json` (MediaPipe); no blur or video-type classification |
 | Check | On a clip where the teacher walks away: face=false for those seconds |
 
 ### Step 3 · Signals (Tone agent)
@@ -65,13 +73,15 @@ A step can be re-run alone without redoing earlier steps.
 | Input | `transcript.json`, `visual.json`, `audio48k.wav` |
 | Does | Group words into sentences; per sentence: pause before, words/min, pitch + loudness variation, filler count, face, motion, screen change |
 | Output | `segments.json` (one row per sentence, plus "gap" rows for silence) |
+| Now | Not built: pauses come from ffmpeg silencedetect, Claude reads a word-numbered transcript instead of segments |
 | Check | Every second of the video belongs to exactly one row |
 
 ### Step 4 · Analyze
 | | |
 |---|---|
 | Input | Packed transcript + `segments.json` summary + `audio_quality.json` + `meta.json` |
-| Does | One Claude Sonnet call, structured output |
+| Does | Claude call, JSON checked by code |
+| Now | Part of the "enhance" call (Opus): one free-JSON answer gives animations and the report, validated in `planner.py`; quality and length are computed in code |
 | Output | `report.json`: quality, length, topic, chapters, format, suggestions |
 | Check | Valid JSON against schema; topic correct on all test videos; every suggestion has a timestamp or reason |
 
@@ -80,7 +90,8 @@ A step can be re-run alone without redoing earlier steps.
 |---|---|
 | Input | `segments.json`, `report.json` |
 | Does | 5a rules in code: pauses ≥ 0.8 s, fillers, silent intro, off-camera. 5b Claude: repeated takes, boring parts, key moments, music mood. 5c validator: snap to words, no overlaps, max 2 animations/min, set `auto` or `proposed` by confidence |
-| Output | `edit_plan` v1 in Postgres: list of ops |
+| Output | `edit_op` rows in Postgres, one per op |
+| Now | 5b is the "cleanup" Claude call (restarts, repeats, verdicts on rule cuts); no boredom scoring, no music |
 | Check | On test set: catches most hand-marked "should cut" moments; never cuts mid-word; no op without `why` |
 
 ### Step 6 · Render draft (Draft builder)
@@ -88,15 +99,16 @@ A step can be re-run alone without redoing earlier steps.
 |---|---|
 | Input | Edit plan, `proxy.mp4`, `clean.wav`, captions |
 | Does | ffmpeg: apply cuts and speed, burn ASS captions, overlay animations, duck music under voice |
-| Output | `drafts/1/preview.mp4` (720p) |
+| Output | `draft.mp4` (720p), version 1 in `project.renders` |
 | Check | Plays; audio stays in sync to the end; captions match speech; length = source minus cuts |
 
 ### Step 7 · Review, chat, export
 | | |
 |---|---|
 | Input | User actions |
-| Does | Keep/undo toggles an op → new plan version → re-render changed parts. Chat → Claude tools → new ops. Export renders from original at full quality, 16:9 and/or 9:16 |
-| Output | `drafts/N/`, `exports/…mp4`, `.srt`, thumbnail; every decision logged |
+| Does | Keep/undo toggles an op → "Update draft" → new draft version. Chat → Claude tools → new ops. Export renders from original at full quality, 16:9 and/or 9:16 |
+| Output | `draft.mp4` (version N), `export.mp4`, `export_916.mp4`, `.srt`; every decision logged in `decision_log` |
+| Now | Every update re-renders the whole draft (no render-piece cache); chat re-edit and thumbnail not built |
 | Check | Undo then keep returns the identical video; export 9:16 keeps the face in frame |
 
 ## Build order with done criteria
@@ -176,7 +188,7 @@ Video: `lesson-04-raw.mp4`, 10:12, 1080p, teacher talks to camera, then shares s
 ]
 ```
 
-**What the user sees:** Draft 1 is 8:04. The review screen lists op1–op6 with their reasons. op4 and op6 are marked "to review". The user undoes op4 and types "make the intro faster". Claude adds op7, a cut of 11.4–14.0, and Draft 2 renders in a few seconds because only the first minute changed.
+**What the user sees:** Draft 1 is 8:04. The review screen lists op1–op6 with their reasons. op4 and op6 are marked "to review". The user undoes op4 and types "make the intro faster". Claude adds op7, a cut of 11.4–14.0, and Draft 2 renders (planned: in a few seconds, re-rendering only the first minute).
 
 **Logged for later tuning:**
 ```json

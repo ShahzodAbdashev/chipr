@@ -220,7 +220,7 @@ def per_second(frames: list[Face], fps: int = 2) -> list[Face]:
     out: list[Face] = []
     for i in range(0, len(frames), fps):
         seen = [f for f in frames[i:i + fps] if f]
-        out.append(tuple(round(statistics.median(v), 3) for v in zip(*seen)) if seen else None)  # type: ignore[misc]
+        out.append(tuple(round(statistics.median(v), 3) for v in zip(*seen, strict=True)) if seen else None)
     return out
 
 

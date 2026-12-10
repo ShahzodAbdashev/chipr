@@ -209,7 +209,7 @@ async def events(
     cfg: Settings = request.app.state.settings
 
     async def stream() -> AsyncIterator[str]:
-        last = int(last_event_id) if (last_event_id or "").isdigit() else 0
+        last = int(last_event_id) if last_event_id and last_event_id.isdigit() else 0
         until = time.monotonic() + cfg.sse_max_s  # then close; EventSource reconnects with Last-Event-ID
         # ponytail: polls Postgres every 0.4 s; use LISTEN/NOTIFY if many viewers
         while not await request.is_disconnected() and time.monotonic() < until:

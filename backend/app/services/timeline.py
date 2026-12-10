@@ -1,6 +1,7 @@
 """Edit ops -> the edited video. The only place that resolves overlaps and maps source time to output time.
 
 Pure: the renderer, the API and the tests all go through build()."""
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import Protocol
@@ -80,7 +81,7 @@ def _union(ranges: list[tuple[float, float]]) -> list[tuple[float, float]]:
     return out
 
 
-def build(ops: list[OpLike], duration: float, overlay_kinds: frozenset[str] = frozenset(), fps: float = 0.0) -> Timeline:
+def build(ops: Sequence[OpLike], duration: float, overlay_kinds: frozenset[str] = frozenset(), fps: float = 0.0) -> Timeline:
     """fps: the frame rate the render will use. Each piece is whole frames there, so output times count them the same way."""
     on = [o for o in ops if active(o)]
     cuts = _union([(max(0.0, o.start), min(duration, o.end)) for o in on if o.kind == "cut"])

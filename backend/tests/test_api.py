@@ -1,30 +1,29 @@
+import hashlib
 import json
 import os
 import subprocess
 from pathlib import Path
 
-import asyncpg
 import httpx
 import pytest
 
 from app.config import Settings
 from app.db import Base, make_sessionmaker
 from app.main import create_app
+from scripts.fresh_db import main as fresh_db
 
-ADMIN = "postgresql://chipr:chipr@127.0.0.1:54329/chipr"
-TEST_DB = os.environ.get("CHIPR_TEST_DB", "chipr_test")  # separate DB per parallel worktree
+# one DB per checkout (worktrees run in parallel), dropped at the end; CHIPR_TEST_DB overrides
+TEST_DB = os.environ.get("CHIPR_TEST_DB") or "chipr_test_" + hashlib.sha1(str(Path(__file__).resolve()).encode()).hexdigest()[:8]
 
 
 @pytest.fixture(scope="session")
 async def client(tmp_path_factory):
-    conn = await asyncpg.connect(ADMIN)
-    await conn.execute(f"DROP DATABASE IF EXISTS {TEST_DB} WITH (FORCE)")
-    await conn.execute(f"CREATE DATABASE {TEST_DB}")
-    await conn.close()
+    await fresh_db(TEST_DB)
     settings = Settings(
         database_url=f"postgresql+asyncpg://chipr:chipr@127.0.0.1:54329/{TEST_DB}",
         data_dir=tmp_path_factory.mktemp("data"),
         elevenlabs_api_key="",
+        _env_file=None,  # never the developer's backend/.env keys
     )
     sm = make_sessionmaker(settings.database_url)
     async with sm.kw["bind"].begin() as c:
@@ -34,6 +33,8 @@ async def client(tmp_path_factory):
                 httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c):
         c.app = app
         yield c
+    await sm.kw["bind"].dispose()
+    await fresh_db(TEST_DB, create=False)
 
 
 @pytest.fixture(scope="session")
@@ -180,6 +181,7 @@ async def test_ai_path_with_fake_scribe_and_claude(client, sample_video, monkeyp
     assert p["renders"]["export"]["state"] == "ready"
 
 
+@pytest.mark.logged_errors("cleanup failed", "enhance failed")
 async def test_failed_ai_steps_are_listed_in_the_report(client, sample_video, monkeypatch):
     """Claude down: the draft still renders from rule cuts, and the report says what is missing (#19)."""
     from app.services import llm, scribe
@@ -211,7 +213,7 @@ async def test_rejects_non_video(client):
 async def test_videos_without_sound_still_make_a_draft(client, tmp_path, audio):
     src = tmp_path / f"{audio}.mp4"
     extra = [] if audio == "none" else ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-shortest", "-c:a", "aac"]
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=25:duration=3",  # noqa: ASYNC221
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=25:duration=3",
                     *extra, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src)], check=True)
     with src.open("rb") as f:
         pid = (await client.post("/api/projects", files={"file": (src.name, f, "video/mp4")})).json()["id"]
@@ -287,6 +289,7 @@ async def test_too_long_video_is_refused(client, sample_video, monkeypatch):
     assert project_dirs(client) == before
 
 
+@pytest.mark.logged_errors("pipeline failed")
 async def test_failed_pipeline_has_plain_message_and_retry(client, sample_video, monkeypatch):
     from app.services import media
 
@@ -325,6 +328,7 @@ async def test_retry_reruns_pipeline_without_duplicate_ops(client, sample_video)
     assert p["renders"]["draft"] == {**p["renders"]["draft"], "state": "ready", "version": 1}
 
 
+@pytest.mark.logged_errors("render draft failed")
 async def test_render_failure_has_plain_message(client, sample_video, monkeypatch):
     from app.services import render as render_mod
 

@@ -1,0 +1,19 @@
+# Weekly dependency updates; minor + patch grouped into one PR per ecosystem.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /backend
+    schedule: { interval: weekly }
+    groups: { backend: { update-types: [minor, patch] } }
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule: { interval: weekly }
+    groups: { frontend: { update-types: [minor, patch] } }
+    ignore:
+      # Node 18 in dev and CI: Vite 6+, Vitest 3+ and React Router 7 need Node 20. Majors are upgraded by hand.
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups: { actions: { patterns: ["*"] } }

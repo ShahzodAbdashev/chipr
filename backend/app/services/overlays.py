@@ -56,7 +56,7 @@ def clean_params(kind: str, params: dict) -> dict | None:
             out[name] = items
         else:
             try:
-                out[name] = min(spec[2], max(spec[1], float(v)))
+                out[name] = min(spec[2], max(spec[1], float(v)))  # type: ignore[arg-type]  # None: TypeError below
             except (TypeError, ValueError):
                 return None
     return out

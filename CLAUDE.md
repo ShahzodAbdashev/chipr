@@ -42,14 +42,14 @@ Shown to the user before or with the draft. Each item has a short reason.
 
 | Problem | How to detect | Default action |
 |---|---|---|
-| Long pauses, dead air | Gaps between word timestamps + Silero VAD. Long = 0.8–1.0 s or more | Cut, keep 150–250 ms padding |
+| Long pauses, dead air | ffmpeg silencedetect, snapped to word edges (Silero VAD later). Long = 0.8 s or more | Cut, keep 200 ms padding |
 | Filler words (umm, ehh, ya'ni, xo'sh, anaqa) | Word list on the transcript + Claude checks context | Cut |
 | Restarts, repeated sentences, mistakes | Claude on the transcript, finds the repeated take | Keep the last good take, cut the rest |
 | Person moving around, off camera, adjusting camera, walking to the board | Face missing or moving fast (MediaPipe) + high frame motion + no speech | Cut, or speed up 2x if something useful happens |
 | Slow intro, nothing in the first seconds | First speech time + Claude judges the opening | Trim to the first real sentence |
 | Boring, flat, repetitive stretch | Claude rubric score + flat pitch/loudness + nothing changes on screen | Speed up 1.25–1.5x, or add an animation |
 | Key moment, main topic, strong statement | Claude on the transcript | Pop title, kinetic text, highlight |
-| Noisy or uneven sound | Always | DeepFilterNet + loudnorm |
+| Noisy or uneven sound | Always measured (noise, hum, clipping, loudness) | Fix only what was found (ffmpeg highpass, hum notches, `afftdn`; DeepFilterNet later) + loudnorm |
 | No captions | Always | Burned-in word-highlighted captions |
 | No music | Optional | Calm track, ducked under voice |
 
@@ -71,14 +71,15 @@ browser (React) ── upload ──▶ FastAPI ──▶ storage (local disk no
        └──────────────── Postgres (projects, job events, edit ops, decisions)
                                  │
                                  ▼ background task now; Temporal/Hatchet later
-   pipeline steps (Python)
-     1. ingest      ffprobe, proxy video, thumbnails, waveform
-     2. speech      ElevenLabs Scribe: words + timestamps + fillers
-     3. signals     Silero VAD, pitch/loudness, scene change, face presence + motion
-     4. analyze     Claude: quality/length/topic/format report
-     5. plan        Claude: edit plan JSON (structured outputs)
-     6. validate    code checks ranges, overlaps, animation density
-     7. render      ffmpeg + libass captions (NVENC later)
+   pipeline steps (Python, app/services/pipeline.py)
+     1. ingest      ffprobe, 720p proxy, 16 kHz + 48 kHz audio
+     2. speech      ElevenLabs Scribe: words + timestamps + fillers + audio events (or a seed transcript in dev)
+     3. tone        pauses: ffmpeg silencedetect
+     4. sound       measure noise/hum/clipping/loudness, fix only what was found -> clean.wav
+     5. cut         rule cuts (pauses, intro/ending, fillers, events, motion + no speech + no face), face track
+     6. cleanup     Claude call 1: restarts, repeats, verdicts on rule cuts, notes (free JSON, validated in planner.py)
+     7. enhance     Claude call 2: animation templates + report (free JSON, validated in planner.py)
+     8. render      timeline.build -> ffmpeg pieces + libass captions -> Draft 1 (NVENC later)
 ```
 
 The frontend "agents" (Sound, Speech, Tone, Cut, Animation, Music) are steps of this pipeline, not free AI agents. Each step reports progress events. Only the chat re-edit uses a real tool-calling loop.
@@ -88,17 +89,17 @@ The frontend "agents" (Sound, Speech, Tone, Cut, Animation, Music) are steps of 
 | Job | Choice | Notes |
 |---|---|---|
 | Transcription | ElevenLabs Scribe | Uzbek supported, keeps fillers, word timestamps. Compare with Deepgram Nova-3 on our own test set |
-| Planning, analysis, chat | Claude API `claude-opus-5-5` (dev CLI: `opus`) | Structured outputs for the plan. Switched from Sonnet 2026-12-10 |
-| Chunk scoring, cheap checks | Claude API `claude-haiku-5-5` | |
+| Planning, analysis, chat | Claude API `claude-opus-5-5` (dev CLI: `opus`) | Two calls (cleanup, enhance), free JSON checked by `planner.py`; structured outputs not used yet. Switched from Sonnet 2026-12-10 |
+| Chunk scoring, cheap checks | Claude API `claude-haiku-5-5` | Not used yet |
 | Hard reasoning if needed | Claude API `claude-opus-5-5` | |
 | Screen understanding (optional) | Downsampled frames to Claude, or Gemini Flash video | Only for screen recordings |
-| Pauses | Silero VAD (CPU) | |
-| Noise cleanup | DeepFilterNet (CPU) + ffmpeg loudnorm | Hosted isolator is $0.12/min, too expensive by default |
+| Pauses | ffmpeg silencedetect now; Silero VAD (CPU) planned | |
+| Noise cleanup | ffmpeg filters from measurements + loudnorm now; DeepFilterNet (CPU) after a test-set comparison | Hosted isolator is $0.12/min, too expensive by default |
 | Person moving / off camera | MediaPipe face detection + frame difference (CPU) | |
-| Scene change | ffmpeg scdet or PySceneDetect | |
-| 9:16 reframe | Face tracking crop with smoothing; split layout for screen + face | |
+| Scene change / motion | ffmpeg `scene` score at 2 fps (`media.visual_signals`) | |
+| 9:16 reframe | One still crop per piece around the median face; smoothing and screen + face split layout not built | |
 | Render | ffmpeg | Remotion needs a paid license above 3 people |
-| Music | Epidemic Sound partner API | MusicGen weights are non-commercial |
+| Music | Epidemic Sound partner API (not built) | MusicGen weights are non-commercial |
 
 A Claude Pro/Max subscription cannot power the backend. Use the Claude API (pay per token).
 
@@ -106,11 +107,12 @@ Target cost: under $1 per 10-minute video. Mostly Claude calls.
 
 ### Data model
 
-- `project`: source file, duration, language, analysis report.
-- `edit_plan`: immutable snapshot per draft (Draft 1, Draft 2, ...).
-- `edit_op`: append-only list. Each op has `op_id`, `agent`, `kind`, range, params, `why`, `confidence`.
-- `decision`: user keep / undo / change per op. **Log every decision with the signals behind the op.** This is training data for later tuning.
-- `job_event`: `{job_id, step, pct, message}` for the progress screen. Replayable after reconnect.
+Tables in `app/db.py` (schema changes only through Alembic):
+
+- `project`: filename, status, duration, `meta` (ffprobe), `report` (analysis JSON), `renders` (draft / export / export_916: state, version, duration). There is no plan snapshot table: Draft N is version N of the draft render, built from the ops and decisions at that moment.
+- `edit_op`: one row per op, written once by the pipeline (a retry replaces them all). Each op has `op_id`, `agent`, `kind`, range, `params`, `why`, `confidence`, `mode` (auto/proposed), `signals`, and `decision` (keep/undo/null, the latest one).
+- `decision_log`: append-only, one row per keep/undo with the op's `signals`. **Log every decision with the signals behind the op.** This is training data for later tuning.
+- `job_event`: `{project_id, step, status, pct, message}` for the progress screen. Replayable after reconnect (SSE `Last-Event-ID`).
 
 ## Repo layout
 
@@ -126,9 +128,12 @@ frontend/      Vite + React 18 + TS + react-router, plain CSS
   e2e/             Playwright: real browser through the whole flow against the real backend
 backend/       FastAPI app
   app/main.py            app factory, CORS, lifespan
-  app/db.py              SQLAlchemy models: project, job_event, edit_op
+  app/config.py          settings from env / backend/.env (LLM_BACKEND checks)
+  app/db.py              SQLAlchemy models: project, job_event, edit_op, decision_log
+  app/repo.py            small shared queries (project with ops, events, op)
   app/routers/projects.py  upload, get, SSE events, keep/undo, timeline, media
   app/services/pipeline.py steps in order; step names = frontend agents
+  app/services/llm.py      ask Claude for JSON: CLI (dev, isolated) or API (production)
   app/services/rules.py    pure cut rules (pauses, fillers, events, motion, snap to words)
   app/services/timeline.py ops + decisions -> kept segments (speed, zoom) + source->output time
   app/services/planner.py  Claude prompts (word numbers) + validation of every answer
@@ -138,29 +143,48 @@ backend/       FastAPI app
   app/services/media.py    ffmpeg/ffprobe (no shell), MediaPipe face track
   app/services/scribe.py   ElevenLabs speech-to-text
   alembic/               migrations: every schema change goes here
-  tests/                 pytest: unit, ffmpeg integration, API end-to-end, AI eval (-m eval)
-  scripts/               make_seed.py, seed_from_video.py: dev videos with known transcripts
-.github/workflows/ci.yml  backend, frontend, e2e on every push and PR
+  tests/                 pytest: unit, ffmpeg integration, API end-to-end, AI eval (-m eval); an unexpected
+                         ERROR log from app code fails a test (conftest.py, opt out with @pytest.mark.logged_errors)
+  scripts/               make_seed.py, seed_from_video.py: dev videos with known transcripts; fresh_db.py: test DBs
+scripts/check.sh         every CI check in one command (--e2e adds Playwright)
+.github/workflows/ci.yml  backend, frontend, e2e, secrets (gitleaks) on every push and PR; dependabot.yml weekly
+.claude/skills/verify-chipr/  drive an isolated instance in Chromium and prove a feature works
 research_notes/, reports/   backend research, read before backend work
 ```
 
 ## Run
 
 ```
+# everything CI checks, from the repo root; must pass before a PR (exit code 0)
+scripts/check.sh                          # ruff, mypy, alembic check, pytest, vitest, build
+scripts/check.sh --e2e                    # + Playwright
+
 # backend (from backend/); system: ffmpeg, libegl1, libgles2 (mediapipe)
 docker compose up -d                      # Postgres on 127.0.0.1:54329
-.venv/bin/uv sync
+uv sync                                   # uv on PATH, or .venv/bin/uv in the main checkout
 .venv/bin/alembic upgrade head
 .venv/bin/uvicorn app.main:app --port 8000 --reload
-.venv/bin/uv run pytest -q                 # must pass (pytest -m eval: AI eval with the real LLM)
-.venv/bin/ruff check app tests
+.venv/bin/pytest -q                        # pytest -m eval: AI eval with the real LLM
+.venv/bin/ruff check app tests scripts
+.venv/bin/mypy                             # app + scripts (config in pyproject.toml)
 
 # frontend (from frontend/)
 npm run dev                                # http://localhost:5173, talks to :8000
-npm run build                              # must pass with zero TS errors
-npm test                                   # Vitest, must pass
-npx playwright test                        # real browser e2e; needs Postgres, starts/reuses both servers
+npm run build                              # zero TS errors
+npm test                                   # Vitest
+npx playwright test                        # real browser e2e; needs Postgres, starts its own servers (below)
 ```
+
+Parallel agents and worktrees: none of the checks touch the dev servers (:8000, :5173) or the `chipr` database.
+- pytest: database `chipr_test_<hash of the checkout path>`, dropped at the end; `CHIPR_TEST_DB=name` overrides.
+- Playwright: starts its own backend + Vite on `E2E_API_PORT` / `E2E_WEB_PORT` (default 8010 / 5180) with an empty
+  database `CHIPR_TEST_DB` (default `chipr_e2e_<api port>`, recreated each run), data in `frontend/e2e/.tmp/`, no AI,
+  no speech service. Give each agent its own ports and DB, e.g. `E2E_WEB_PORT=5194 E2E_API_PORT=8024 CHIPR_TEST_DB=chipr_test_g`.
+  It refuses to start if a port is taken; `E2E_REUSE=1` reuses servers you started for e2e yourself.
+- verify-chipr: `VERIFY_SLOT=2` (to 9) for a second instance (slot 2: ports 8012 / 5185, DB `chipr_verify_2`).
+- A worktree has no `backend/.venv` or `frontend/node_modules`: symlink the main checkout's (gitignored), or create
+  its own venv with `uv sync` when changing dependencies. Leftover test databases: `docker compose exec db psql -U chipr -l`,
+  drop with `.venv/bin/python scripts/fresh_db.py <name> --drop` (refuses `chipr`).
 
 Keys go in `backend/.env` (copy `.env.example`). Claude runs through the Claude Code CLI by default in development (`LLM_BACKEND=cli`).
 Without `ELEVENLABS_API_KEY`: run `.venv/bin/python scripts/make_seed.py` once, then upload `backend/data/seeds/lesson.mp4`. The pipeline finds its exact transcript by file hash, so the AI steps, captions and animations run with no speech service. Any other video gets only pause cuts.

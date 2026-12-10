@@ -1,4 +1,5 @@
 """Timeline, planner, templates and voice chain: the pure parts of the edit workflow."""
+import random
 from itertools import pairwise
 from types import SimpleNamespace
 
@@ -242,3 +243,22 @@ def test_recommended_length_per_platform_and_parts_for_long_lessons():
                           {"start": 1190.0, "end": 2000.0, "title": "Handler"}]
     r = quality.recommended_length(1700, 2000, "youtube", [])
     assert r["parts"] == [] and "add chapters" in r["why"]
+
+
+def test_build_property_ordered_no_overlap_length_is_duration_minus_cuts():
+    rng = random.Random(7)
+    for _ in range(300):
+        dur = rng.randint(10, 600) / 10
+        ops = []
+        for _ in range(rng.randint(0, 12)):
+            a = rng.randint(0, int(dur * 10)) / 10
+            b = min(dur, a + rng.randint(1, 100) / 10)
+            ops.append(op("cut", a, b, mode=rng.choice(["auto", "proposed"]), decision=rng.choice([None, "keep", "undo"])))
+        tl = timeline.build(ops, dur)
+        cut, t = 0.0, 0.0  # union of the active cuts
+        for a, b in sorted((o.start, o.end) for o in ops if timeline.active(o)):
+            cut += max(0.0, b - max(a, t))
+            t = max(t, b)
+        assert all(0 <= s.start < s.end <= dur for s in tl.segs)
+        assert all(x.end <= y.start for x, y in zip(tl.segs, tl.segs[1:], strict=False))
+        assert tl.duration == pytest.approx(dur - cut, abs=1e-6), (dur, ops)
