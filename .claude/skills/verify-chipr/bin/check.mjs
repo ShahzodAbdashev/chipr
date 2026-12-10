@@ -339,9 +339,11 @@ async function userEdits(page) {
     const card = cardOf(cutId)
     await card.getByRole('button', { name: 'Reset to AI' }).click()
     await expect(card).not.toContainText('Edited')
-    const op = (await project(S.id)).ops.find((o) => o.op_id === cutId)
-    if (op.edited || op.original) throw new Error(`still edited: ${JSON.stringify(op)}`)
-    return `${cutId} back to ${op.start}–${op.end}`
+    await expect(card.getByRole('button', { name: 'Reset to AI' })).toHaveCount(0)
+    const op = (await project(S.id)).ops.find((o) => o.op_id === cutId) // `edited`/`original` stay: compare the values
+    if (!op.original || Math.abs(op.start - op.original.start) > 0.01 || Math.abs(op.end - op.original.end) > 0.01)
+      throw new Error(`not back to the AI range: ${JSON.stringify(op)}`)
+    return `${cutId} back to ${op.start}–${op.end} (AI ${op.original.start}–${op.original.end})`
   })
   await check(K, 'user-edits: edit an animation text -> op params and the rendered draft have it', null, async () => {
     await openGroups()

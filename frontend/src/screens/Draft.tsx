@@ -6,6 +6,7 @@ import { useStore, type Edit, type Decision, type Project } from '../store'
 import { rows, seekTo, type Group } from '../review'
 import type { ApiTimeline } from '../timeline'
 import { CaptionLine, OpEdit, editable } from './EditForms'
+import { isEdited } from '../edits'
 import './Draft.css'
 
 const EXAMPLES = ['make the intro faster', 'remove that animation', 'add subtitles in English', 'use calmer music']
@@ -36,7 +37,7 @@ function EditCard({ edit, decision, cur, onDecide, onChange, onFocus, jump, edit
         <span className={`tag dr-tag dr-tag--${edit.kind}`}>{edit.kind}</span>
         {jump ? <button className="mono dr-card__at" aria-label={`Play from ${edit.at}`} onClick={jump}>{edit.at}</button>
           : <span className="mono dr-card__at">{edit.at}</span>}
-        {edit.op?.edited && <span className="tag ef-badge">Edited</span>}
+        {edit.op && isEdited(edit.op) && <span className="tag ef-badge">Edited</span>}
         <span className="dr-card__state">{decision === 'keep' ? 'Kept' : decision === 'undo' ? 'Undone' : edit.applied ? 'Applied' : 'To review'}</span>
       </div>
       <span className="dr-card__title">{edit.title}</span>

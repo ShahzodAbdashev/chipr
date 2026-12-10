@@ -39,7 +39,7 @@ Preconditions:
 - **Side effect.** `select count(*) from decision_log` grows by one per click.
 - **Edit a cut (feature `user-edits`).** On an applied cut card `Edit:` → `End` +1.5 s → Enter; the card says `Edited`,
   `edit_op` has `edited` and the moved (snapped) end; `Update draft` → the draft duration changes. `Reset to AI` →
-  `Edited` gone, op `original` null.
+  `Edited` gone, op start/end equal `original` (the API keeps `edited`/`original` after a reset).
 - **Edit an animation text.** `Edit:` on an animation card, change its first text box, `Save` → `Edited` + `Kept`,
   the op params have the text; after `Update draft` it is in the draft ASS unless `animations_dropped` names it.
 - **Update.** Click `Update draft`; src becomes `draft.mp4?v=2` and the duration is longer than Draft 1 by the undone

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ApiOp } from './api'
-import { changeBody, fields, fmtT, nudge, parseT, resetBody, toParams, wordEdits } from './edits'
+import { changeBody, fields, fmtT, isEdited, nudge, parseT, resetBody, toParams, wordEdits } from './edits'
 
 const op = (o: Partial<ApiOp>): ApiOp => ({
   op_id: 'op1', agent: 'cut', kind: 'cut', start: 12.34, end: 14, why: 'Long pause', params: {},
@@ -50,12 +50,18 @@ describe('changeBody', () => {
   })
 })
 
-describe('resetBody', () => {
-  it('puts the AI original back, only for an edited op', () => {
-    const original = { start: 10, end: 11, params: { text: 'REST API' } }
-    expect(resetBody(op({ edited: true, original }))).toEqual(original)
+describe('resetBody / isEdited', () => {
+  const original = { start: 10, end: 11, params: { text: 'REST API' } }
+  it('puts the AI original back, only for an op that differs from it', () => {
+    expect(resetBody(op({ edited: true, original, start: 10, end: 11.5, params: { text: 'REST API' } }))).toEqual({ start: 10, end: 11 }) // a cut: no params
+    expect(resetBody(op({ edited: true, original, start: 10, end: 11, params: { text: 'Go' } }))).toEqual(original)
     expect(resetBody(op({ edited: false, original: null }))).toBeUndefined()
     expect(resetBody(op({}))).toBeUndefined()
+  })
+  it('after a reset (server keeps edited + original) it is not edited; 1 ms rounding is no change', () => {
+    const back = op({ edited: true, original: { ...original, start: 10.0004 }, start: 10, end: 11, params: { text: 'REST API' } })
+    expect(isEdited(back)).toBe(false)
+    expect(resetBody(back)).toBeUndefined()
   })
 })
 

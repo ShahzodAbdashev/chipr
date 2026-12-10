@@ -62,9 +62,18 @@ export function changeBody(op: ApiOp, start: string, end: string, fs: Field[]): 
   return body
 }
 
-/** Body that puts the AI's original back; undefined if the op was never edited */
-export const resetBody = (op: ApiOp): OpChange | undefined =>
-  op.edited && op.original ? { start: op.original.start, end: op.original.end, params: op.original.params } : undefined
+/** Differs from the AI's original. The server keeps `edited` and `original` after a reset, so compare
+ *  (times to 10 ms: the server rounds them to 1 ms). */
+export const isEdited = (op: ApiOp) => !!op.edited && !!op.original && (Math.abs(op.start - op.original.start) > 0.01 ||
+  Math.abs(op.end - op.original.end) > 0.01 || JSON.stringify(op.params) !== JSON.stringify(op.original.params))
+
+/** Body that puts the AI's original back; undefined if the op is as the AI made it. */
+// params only when they changed: the server refuses params for an op without a template (a cut)
+export function resetBody(op: ApiOp): OpChange | undefined {
+  if (!isEdited(op)) return undefined
+  const o = op.original!
+  return { start: o.start, end: o.end, ...(JSON.stringify(op.params) !== JSON.stringify(o.params) ? { params: o.params } : {}) }
+}
 
 /** Caption line inputs -> only the words that changed ("" hides a word) */
 export const wordEdits = (words: { i: number; w: string }[], values: string[]) =>

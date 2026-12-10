@@ -46,8 +46,7 @@ function mock(page: Page) {
     const original = o.original ?? { start: o.start, end: o.end, params: o.params }
     const snap = (t: number) => Math.round(t * 2) / 2
     Object.assign(o, { start: snap(body.start ?? o.start), end: snap(body.end ?? o.end), params: body.params ?? o.params, decision: 'keep' })
-    const back = JSON.stringify([o.start, o.end, o.params]) === JSON.stringify([original.start, original.end, original.params])
-    Object.assign(o, { edited: !back, original: back ? null : original })
+    Object.assign(o, { edited: true, original }) // as the real API: kept after a reset too
     return json(r, o)
   })
   void page.route(/\/media\//, (r) => r.fulfill({ status: 404 }))
@@ -79,10 +78,11 @@ test('edit a cut range, an animation text and caption words; reset to AI; #52 mi
   await expect(page.getByText('Your changes are not in the video yet')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Update draft' })).toBeEnabled()
 
-  // Reset to AI sends the original back; Edited goes away
+  // Reset to AI sends the original back; Edited goes away (the op equals its original again)
   await card.getByRole('button', { name: 'Reset to AI' }).click()
   await expect(card).not.toContainText('Edited')
-  expect(m.calls.at(-1)).toEqual({ url: '/ops/c1', body: { start: 10, end: 11.5, params: {} } })
+  expect(m.calls.at(-1)).toEqual({ url: '/ops/c1', body: { start: 10, end: 11.5 } }) // no params: a cut has none
+  await expect(card.getByRole('button', { name: 'Reset to AI' })).toHaveCount(0)
   await expect(card.locator('.dr-card__at')).toHaveText('00:10–00:11')
 
   // title: too long -> the server's 422 inline; typing J/Y in the box does not drive the review keys; Esc cancels

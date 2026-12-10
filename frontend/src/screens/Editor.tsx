@@ -5,6 +5,7 @@ import { useStore } from '../store'
 import { editWords, getProject, getTimeline, mmss, projectPatch, startRender, waitRender, type ApiOp, type ApiProject, type OpChange } from '../api'
 import { buildTracks, ticks, toOut, type ApiTimeline, type Clip, type Kind } from '../timeline'
 import { CaptionLine, OpEdit, editable } from './EditForms'
+import { isEdited } from '../edits'
 import './Editor.css'
 
 const FPS = 25
@@ -245,7 +246,7 @@ function LiveEditor({ id }: { id: string }) {
                 <span className="ed-accent-light ed-12">{selTrack && selClip ? `${selTrack.id} · ${selTrack.name} · ${mmss(selClip.start)}–${mmss(selClip.end)}` : ''}</span>
               </div>
               {selOp && <div className="ed-prop" aria-label="Selected edit">
-                <div className="ed-prop__row"><span className="ed-muted">Why</span><span className="ed-12">{selOp.edited ? 'Edited · ' : ''}{stateOf(selOp)}</span></div>
+                <div className="ed-prop__row"><span className="ed-muted">Why</span><span className="ed-12">{isEdited(selOp) ? 'Edited · ' : ''}{stateOf(selOp)}</span></div>
                 <span>{selOp.why}</span>
                 <span className="ed-subtle ed-12">
                   {selOp.mode === 'auto' ? 'Applied automatically' : 'Suggested, keep it to apply'} · {Math.round(selOp.confidence * 100)}% sure · source {mmss(selOp.start)}–{mmss(selOp.end)}
