@@ -99,7 +99,26 @@ export async function waitRender(id: string, which: Which, ms = 1500, timeoutMs 
   }
 }
 
-export const media = (id: string, name: string, v?: number) => `${API}/api/projects/${id}/media/${name}${v ? `?v=${v}` : ''}`
+// dl: name for the downloaded file (export files only); the server sends it as Content-Disposition, since
+// <a download> is ignored across origins
+export function media(id: string, name: string, v?: number, dl?: string) {
+  const q = [v ? `v=${v}` : '', dl ? `dl=${encodeURIComponent(dl)}` : ''].filter(Boolean).join('&')
+  return `${API}/api/projects/${id}/media/${name}${q ? `?${q}` : ''}`
+}
+
+// File name for a download: letters of any script and digits (#35), else the upload name, else "video"
+const slug = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')
+export const fileStem = (title: string, upload: string) => slug(title) || slug(upload.replace(/\.[^.]+$/, '')) || 'video'
+
+// Size of the exported file, as render.py makes it: 16:9 = source frame, at most 1080 high; 9:16 = face crop of the
+// source, at most 1920 high. Never upscaled.
+export function exportSize(src: { width: number; height: number }, tall: boolean): [number, number] {
+  const even = (x: number) => Math.max(2, Math.floor(x / 2) * 2)
+  let [w, h] = [src.width, src.height]
+  if (tall) [w, h] = w / h > 9 / 16 ? [h * 9 / 16, h] : [w, w * 16 / 9]
+  const max = tall ? 1920 : 1080
+  return h <= max ? [even(w), even(h)] : [even(w * max / h), even(max)]
+}
 
 export const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
@@ -154,6 +173,7 @@ export function projectPatch(p: ApiProject) {
     previewUrl: draft?.version ? media(p.id, 'draft.mp4', draft.version) : media(p.id, 'proxy.mp4'),
     report: p.report ?? undefined,
     draft,
+    size: p.meta ?? undefined,
     version: 'd1',
   }
 }

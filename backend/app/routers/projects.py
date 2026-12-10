@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import uuid
 from collections.abc import AsyncIterator
 from fractions import Fraction
@@ -139,12 +140,15 @@ async def render(project_id: str, which: str, request: Request, bg: BackgroundTa
 
 
 @router.get("/{project_id}/media/{name}")
-async def media_file(project_id: str, name: str, cfg: Cfg) -> FileResponse:
+async def media_file(project_id: str, name: str, cfg: Cfg, dl: str = "") -> FileResponse:
     path = pipeline.project_dir(cfg, project_id) / name
     if name not in MEDIA_FILES or not path.is_file():
         raise HTTPException(404, "Not found")
-    # previews play inline; the export and caption files download
-    return FileResponse(path, media_type=MEDIA_FILES[name], filename=None if name in ("proxy.mp4", "draft.mp4") else name)
+    # previews play inline; the export and caption files download, named dl (letters/digits of any script) if given
+    if name in ("proxy.mp4", "draft.mp4"):
+        return FileResponse(path, media_type=MEDIA_FILES[name])
+    stem = re.sub(r"[^\w-]+", "-", dl).strip("-_")[:100]
+    return FileResponse(path, media_type=MEDIA_FILES[name], filename=f"{stem}{path.suffix}" if stem else name)
 
 
 @router.get("/{project_id}/events")

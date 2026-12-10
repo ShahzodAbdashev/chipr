@@ -38,6 +38,11 @@ test('upload → analyze → review → update draft → report → export', asy
 
   await page.screenshot({ path: 'e2e/.shots/draft.png' })
 
+  // chat re-edit is not built: a real project cannot fake a new draft (#12)
+  await expect(page.getByText('Chat editing is not built yet', { exact: false })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Change', exact: true })).toHaveCount(0)
+
   // Before / After switch between the upload and the draft
   await page.getByRole('button', { name: 'Before' }).click()
   await expect(video).toHaveAttribute('src', /proxy\.mp4$/)
@@ -119,14 +124,22 @@ test('upload → analyze → review → update draft → report → export', asy
 
   // Export: real full-quality render, downloadable
   await page.getByRole('link', { name: 'Export' }).click()
+  await expect(page.getByRole('button', { name: /^YouTube/ })).toContainText('640×360') // the real output size (#14)
   await page.getByRole('button', { name: /Export for YouTube/ }).click()
   const download = page.getByRole('link', { name: 'Download' })
-  await expect(download).toHaveAttribute('href', /export\.mp4\?v=1$/, { timeout: 120_000 })
+  await expect(download).toHaveAttribute('href', /export\.mp4\?v=1&dl=lesson$/, { timeout: 120_000 })
   const res = await page.request.get((await download.getAttribute('href'))!)
   expect(res.status()).toBe(200)
-  expect(res.headers()['content-disposition']).toContain('attachment')
+  expect(res.headers()['content-disposition']).toBe('attachment; filename="lesson.mp4"')
   expect((await res.body()).length).toBeGreaterThan(10_000)
   await page.screenshot({ path: 'e2e/.shots/export.png' })
+
+  // Draft's "Make Reels version" opens Export with 9:16 picked (#13)
+  await page.getByRole('link', { name: 'Back to draft' }).click()
+  await page.getByRole('link', { name: 'Make Reels version' }).click()
+  await expect(page.getByRole('button', { name: /^Reels \/ Shorts/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: /^Reels \/ Shorts/ })).toContainText('202×360')
+  await expect(page.getByRole('button', { name: /Export for Reels/ })).toBeEnabled()
 })
 
 test('a broken upload ends on an error panel with Retry and Upload another (#19)', async ({ page }) => {

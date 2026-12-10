@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { decideOp, getProject, media, mmss, projectPatch, retryProject, toEdit, waitRender, type ApiOp, type ApiProject } from './api'
+import { decideOp, exportSize, fileStem, getProject, media, mmss, projectPatch, retryProject, toEdit, waitRender, type ApiOp, type ApiProject } from './api'
 
 const op = (o: Partial<ApiOp>): ApiOp => ({
   op_id: 'op1', agent: 'cut', kind: 'cut', start: 0, end: 1, why: 'Long pause (1.0 s)', params: {},
@@ -41,6 +41,33 @@ describe('toEdit', () => {
   it('every template has a label', () => {
     for (const kind of ['title', 'term', 'steps', 'compare', 'number', 'flow', 'note', 'recap', 'emphasis', 'speed', 'reframe'])
       expect(toEdit(op({ kind, why: 'WHY' })).title).not.toBe('WHY')
+  })
+})
+
+describe('fileStem (#35)', () => {
+  it('keeps Cyrillic, Uzbek and Latin letters', () => {
+    expect(fileStem('Урок 4: REST API', 'x.mp4')).toBe('урок-4-rest-api')
+    expect(fileStem('Oʻzbek tili · 1-dars', 'x.mp4')).toBe('oʻzbek-tili-1-dars')
+  })
+  it('falls back to the upload name, then to "video"', () => {
+    expect(fileStem('!!! ···', 'Лекция_2.MOV')).toBe('лекция-2')
+    expect(fileStem('', '...')).toBe('video')
+  })
+  it('media() adds the download name', () => {
+    expect(media('abc', 'export.mp4', 2, 'урок')).toMatch(/export\.mp4\?v=2&dl=%D1%83%D1%80%D0%BE%D0%BA$/)
+    expect(media('abc', 'export.srt', undefined, 'a b')).toMatch(/export\.srt\?dl=a%20b$/)
+  })
+})
+
+describe('exportSize (#14): what the render really makes, never upscaled', () => {
+  it('16:9 keeps the source frame, at most 1080 high', () => {
+    expect(exportSize({ width: 1280, height: 720 }, false)).toEqual([1280, 720])
+    expect(exportSize({ width: 3840, height: 2160 }, false)).toEqual([1920, 1080])
+  })
+  it('9:16 crops the full height of a wide source, at most 1920 high', () => {
+    expect(exportSize({ width: 1280, height: 720 }, true)).toEqual([404, 720])
+    expect(exportSize({ width: 3840, height: 2160 }, true)).toEqual([1080, 1920])
+    expect(exportSize({ width: 1080, height: 1920 }, true)).toEqual([1080, 1920])
   })
 })
 

@@ -101,6 +101,11 @@ async def test_upload_runs_pipeline_and_makes_cuts(client, sample_video):
     assert p["renders"]["export_916"]["state"] == "ready", p["renders"]
     r = await client.get(f"/api/projects/{pid}/media/export_916.mp4")
     assert r.status_code == 200 and "export_916.mp4" in r.headers["content-disposition"]
+    # download name from the title, any script (#35); RFC 5987 filename* for non-ASCII, nothing unsafe gets through
+    r = await client.get(f"/api/projects/{pid}/media/export_916.srt", params={"dl": "Урок 1: «основы»/../x"})
+    assert r.headers["content-disposition"] == "attachment; filename*=utf-8''%D0%A3%D1%80%D0%BE%D0%BA-1-%D0%BE%D1%81%D0%BD%D0%BE%D0%B2%D1%8B-x.srt"
+    r = await client.get(f"/api/projects/{pid}/media/export_916.mp4", params={"dl": "???"})
+    assert r.headers["content-disposition"] == 'attachment; filename="export_916.mp4"'
     assert duration_of(client.app, pid, "export_916.mp4") == pytest.approx(4.2, abs=0.15)
 
 
