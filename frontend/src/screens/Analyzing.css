@@ -1,6 +1,8 @@
 .an { min-height: 100vh; display: flex; flex-direction: column; }
 .an-header { height: 64px; padding: 0 32px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--color-border); }
-.an-header__left { display: flex; align-items: center; gap: 12px; }
+.an-header__left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.an-header__left .an-header__muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.an-header__brand, .an-header > .an-header__muted { white-space: nowrap; }
 .an-header__brand { font-weight: 700; font-size: 18px; }
 .an-header__muted { font-size: 14px; color: var(--color-fg-subtle); }
 
