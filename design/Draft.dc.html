@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Review the draft</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./ds/mohirdev/colors_and_type.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#000}
+a{color:#3F9CFB}a:hover{color:#8DD3F7}
+</style>
+</helmet>
+<div style="min-height: 1000px; background: #000000; color: #FFFFFF; font-family: Gilroy, Manrope, system-ui, sans-serif; display: flex; flex-direction: column">
+  <header style="min-height: 60px; padding: 8px 24px; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid rgba(255,255,255,0.10)">
+    <div style="display: flex; align-items: center; gap: 12px">
+      <div style="width: 32px; height: 32px; border-radius: 10px; background: #3F9CFB; display: flex; align-items: center; justify-content: center">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+      </div>
+      <span style="font-weight: 700; font-size: 16px">Lesson 04 · REST API in Go</span>
+      <span style="font-size: 13px; color: rgba(255,255,255,0.55)">· step 3 of 4</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+      <a href="Editor.dc.html" style="height: 40px; padding: 0 12px 0 8px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.10); display: inline-flex; align-items: center; gap: 10px; color: rgba(255,255,255,0.70); text-decoration: none; font-size: 13px; font-weight: 600">
+        <span aria-hidden="true" style="width: 34px; height: 20px; border-radius: 999px; background: rgba(255,255,255,0.12); position: relative; display: inline-block"><span style="position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 999px; background: rgba(255,255,255,0.70)"></span></span>
+        Pro mode · timeline
+      </a>
+      <button style="height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(63,156,251,0.55); background: rgba(63,156,251,0.08); color: #8DD3F7; font: inherit; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px">
+        <svg aria-hidden="true" width="14" height="16" viewBox="0 0 14 20" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="1" width="12" height="18" rx="2"></rect></svg>Make Reels version
+      </button>
+      <a href="Export.dc.html" style="height: 40px; padding: 0 18px; border-radius: 10px; background: #3F9CFB; color: #000; font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; text-decoration: none">Export</a>
+    </div>
+  </header>
+
+  <main style="flex: 1; padding: 24px; display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+    <section style="flex: 999 1 600px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+      <div style="position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 520px; border-radius: 16px; overflow: hidden; border: 1px solid rgba(255,255,255,0.10)">
+        <div aria-hidden="true" style="{{frameBg}}"></div>
+        <sc-if value="{{isAfter}}" hint-placeholder-val="{{ true }}">
+          <div style="position: absolute; top: 12%; left: 0; right: 0; display: flex; justify-content: center">
+            <span style="padding: 8px 18px; border-radius: 12px; background: #FFFFFF; color: #000; font-weight: 800; font-size: 34px; letter-spacing: -0.02em; box-shadow: 0 8px 32px rgba(63,156,251,0.35)">REST API</span>
+          </div>
+          <div style="position: absolute; left: 8%; right: 8%; bottom: 8%; text-align: center">
+            <span style="padding: 6px 12px; border-radius: 8px; background: rgba(0,0,0,0.72); font-weight: 600; font-size: 18px; line-height: 30px">Bugun Go'da <span style="color: #8DD3F7">REST API</span> yozamiz</span>
+          </div>
+        </sc-if>
+        <sc-if value="{{isBefore}}" hint-placeholder-val="{{ false }}">
+          <div style="position: absolute; left: 0; right: 0; bottom: 8%; text-align: center">
+            <span style="padding: 6px 12px; border-radius: 8px; background: rgba(0,0,0,0.72); font-size: 14px; color: rgba(255,255,255,0.70)">Original · no edits · 04:36</span>
+          </div>
+        </sc-if>
+        <div role="group" aria-label="Compare" style="position: absolute; top: 14px; right: 14px; display: flex; padding: 3px; gap: 2px; border-radius: 10px; background: rgba(0,0,0,0.6); backdrop-filter: blur(20px); border: 1px solid rgba(255,255,255,0.10)">
+          <sc-for list="{{views}}" as="v" hint-placeholder-count="2">
+            <button onClick="{{v.pick}}" style="{{v.style}}">{{v.label}}</button>
+          </sc-for>
+        </div>
+        <div style="position: absolute; left: 14px; bottom: 14px; display: flex; align-items: center; gap: 10px">
+          <button aria-label="Play" style="width: 44px; height: 44px; border-radius: 999px; border: 0; background: #3F9CFB; color: #000; display: inline-flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20"></polygon></svg></button>
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; padding: 4px 8px; border-radius: 6px; background: rgba(0,0,0,0.6)">{{timeLabel}}</span>
+        </div>
+      </div>
+
+      <div style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+        <label for="talk" style="font-size: 14px; font-weight: 600">Tell the AI what to change</label>
+        <div style="display: flex; gap: 8px">
+          <input id="talk" placeholder="make the intro faster…" style="flex: 1; min-width: 0; height: 48px; padding: 0 16px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.18); background: #000; color: #fff; font: inherit; font-size: 15px; outline: none">
+          <button aria-label="Voice input" style="width: 48px; height: 48px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.18); background: transparent; color: #fff; display: inline-flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10v2a7 7 0 0 0 14 0v-2"></path><line x1="12" y1="19" x2="12" y2="22"></line></svg></button>
+          <button style="height: 48px; padding: 0 20px; border-radius: 12px; border: 0; background: #3F9CFB; color: #000; font: inherit; font-weight: 700; font-size: 14px">Send</button>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px">
+          <sc-for list="{{examples}}" as="e" hint-placeholder-count="4">
+            <button style="height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.10); background: transparent; color: rgba(255,255,255,0.70); font: inherit; font-size: 12px">{{e}}</button>
+          </sc-for>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px">
+          <span style="font-size: 14px; font-weight: 600">Versions</span>
+          <span style="font-size: 12px; color: rgba(255,255,255,0.55)">Saved after every AI pass · go back any time</span>
+        </div>
+        <div style="display: flex; gap: 10px; overflow-x: auto">
+          <sc-for list="{{versions}}" as="vr" hint-placeholder-count="3">
+            <button onClick="{{vr.pick}}" style="{{vr.style}}">
+              <span style="font-size: 13px; font-weight: 700">{{vr.name}}</span>
+              <span style="font-size: 12px; color: rgba(255,255,255,0.55)">{{vr.meta}}</span>
+            </button>
+          </sc-for>
+        </div>
+      </div>
+    </section>
+
+    <aside aria-label="AI edits" style="flex: 1 1 400px; min-width: 0; height: 880px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); border-radius: 16px; display: flex; flex-direction: column; overflow: hidden">
+      <div style="padding: 18px 20px 14px; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid rgba(255,255,255,0.10)">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px">
+          <h1 style="margin: 0; font-size: 20px; line-height: 28px; font-weight: 800; letter-spacing: -0.01em">AI made {{count}} edits</h1>
+          <button onClick="{{keepAll}}" style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.18); background: transparent; color: #fff; font: inherit; font-size: 12px; font-weight: 600">Keep all</button>
+        </div>
+        <span style="font-size: 13px; color: rgba(255,255,255,0.55)">{{tally}}</span>
+      </div>
+      <div style="margin: 12px 12px 0; padding: 12px 14px; border-radius: 12px; background: rgba(63,156,251,0.08); border: 1px solid rgba(63,156,251,0.35); display: flex; gap: 10px; align-items: flex-start">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3F9CFB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; margin-top: 1px"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+        <div style="flex: 1; display: flex; flex-direction: column; gap: 4px">
+          <span style="font-size: 13px; line-height: 19px">Kept to 2 animations per minute · too many makes a video look amateur</span>
+          <button style="align-self: flex-start; padding: 0; border: 0; background: none; color: #8DD3F7; font: inherit; font-size: 12px; font-weight: 600; text-decoration: underline">Allow more</button>
+        </div>
+      </div>
+      <div style="flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px">
+        <sc-for list="{{cards}}" as="c" hint-placeholder-count="7">
+          <article style="{{c.wrap}}">
+            <div style="display: flex; align-items: center; gap: 8px">
+              <span style="{{c.tag}}">{{c.kind}}</span>
+              <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: rgba(255,255,255,0.55)">{{c.at}}</span>
+              <span style="margin-left: auto; font-size: 12px; font-weight: 600; color: {{c.stateColor}}">{{c.stateLabel}}</span>
+            </div>
+            <span style="font-size: 15px; line-height: 21px; font-weight: 700; text-decoration: {{c.strike}}">{{c.title}}</span>
+            <span style="font-size: 13px; line-height: 19px; color: rgba(255,255,255,0.70)"><span style="color: #8DD3F7; font-weight: 600">Why · </span>{{c.why}}</span>
+            <div style="display: flex; gap: 6px; margin-top: 2px">
+              <button onClick="{{c.keep}}" style="{{c.keepStyle}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>Keep</button>
+              <button onClick="{{c.undo}}" style="{{c.undoStyle}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>Undo</button>
+              <button style="height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); background: transparent; color: rgba(255,255,255,0.70); font: inherit; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>Change</button>
+            </div>
+          </article>
+        </sc-for>
+      </div>
+    </aside>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { view: 'after', version: 'd2', dec: { c3: 'keep', c6: 'keep' } };
+  }
+  renderVals() {
+    const s = this.state;
+    const seg = (on) => 'height: 30px; padding: 0 12px; border-radius: 8px; border: 0; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; ' +
+      (on ? 'background: #FFFFFF; color: #000' : 'background: transparent; color: rgba(255,255,255,0.70)');
+    const views = [['before', 'Before'], ['after', 'After']].map(([id, label]) => ({ label, style: seg(s.view === id), pick: () => this.setState({ view: id }) }));
+    const after = s.view === 'after';
+    const frameBg = 'position: absolute; inset: 0; ' + (after
+      ? 'background: radial-gradient(ellipse 50% 60% at 80% 20%, #B3CAFC 0%, transparent 65%), radial-gradient(ellipse 80% 70% at 25% 60%, #6BA1FF 0%, transparent 70%), radial-gradient(ellipse 100% 80% at 50% 110%, #0065E0 0%, transparent 75%), #00133a'
+      : 'background: radial-gradient(ellipse 80% 70% at 30% 60%, #3a4a66 0%, transparent 70%), #10141c');
+
+    const raw = [
+      ['c1', 'Cut', '00:00–00:06', 'Trimmed the slow intro', 'Nothing happens in the first 6 seconds · viewers leave early'],
+      ['c2', 'Cut', '14 places', 'Removed filler words and long pauses', '"umm", "ehh" and silences · video is 38 s shorter'],
+      ['c3', 'Animation', '00:04', 'Pop title · REST API', 'The main topic, and the first thing you said'],
+      ['c4', 'Animation', '01:23', 'Tired stickman', 'You said "uyqusizlik" (no sleep)'],
+      ['c5', 'Music', 'Whole video', 'Calm tech loop, quieter when you talk', 'Fits your tone · energetic, then tired, then strong'],
+      ['c6', 'Sound', 'Whole video', 'Cleaned and leveled your voice', 'People forgive bad video, not bad sound'],
+      ['c7', 'Captions', 'Whole video', 'Uzbek captions', 'Most people watch short videos with the sound off']
+    ];
+    const tagColor = { Cut: ['rgba(245,158,11,0.16)', '#F59E0B'], Animation: ['rgba(63,156,251,0.16)', '#8DD3F7'], Music: ['rgba(141,211,247,0.12)', '#8DD3F7'], Sound: ['rgba(34,197,94,0.14)', '#22C55E'], Captions: ['rgba(255,255,255,0.08)', 'rgba(255,255,255,0.70)'] };
+    const btn = (on, onColor) => 'height: 32px; padding: 0 10px; border-radius: 8px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; ' +
+      (on ? 'background: ' + onColor[0] + '; border: 1px solid ' + onColor[1] + '; color: ' + onColor[2] : 'background: transparent; border: 1px solid rgba(255,255,255,0.10); color: rgba(255,255,255,0.70)');
+    const setDec = (id, v) => this.setState({ dec: { ...s.dec, [id]: s.dec[id] === v ? undefined : v } });
+    let kept = 0, undone = 0;
+    const cards = raw.map(([id, kind, at, title, why]) => {
+      const d = s.dec[id];
+      if (d === 'keep') kept++;
+      if (d === 'undo') undone++;
+      const [tbg, tfg] = tagColor[kind];
+      return {
+        kind, at, title, why,
+        stateLabel: d === 'keep' ? 'Kept' : d === 'undo' ? 'Undone' : 'To review',
+        stateColor: d === 'keep' ? '#22C55E' : d === 'undo' ? 'rgba(255,255,255,0.55)' : '#F59E0B',
+        strike: d === 'undo' ? 'line-through' : 'none',
+        tag: 'padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: ' + tbg + '; color: ' + tfg,
+        wrap: 'padding: 14px; border-radius: 12px; display: flex; flex-direction: column; gap: 6px; background: #000; ' +
+          (d === 'undo' ? 'border: 1px solid rgba(255,255,255,0.06); opacity: 0.75' : d === 'keep' ? 'border: 1px solid rgba(34,197,94,0.35)' : 'border: 1px solid rgba(255,255,255,0.10)'),
+        keepStyle: btn(d === 'keep', ['rgba(34,197,94,0.14)', 'rgba(34,197,94,0.55)', '#22C55E']),
+        undoStyle: btn(d === 'undo', ['rgba(255,255,255,0.12)', 'rgba(255,255,255,0.18)', '#FFFFFF']),
+        keep: () => setDec(id, 'keep'),
+        undo: () => setDec(id, 'undo')
+      };
+    });
+    const left = raw.length - kept - undone;
+
+    const vbox = (on) => 'min-width: 170px; padding: 10px 14px; border-radius: 12px; text-align: left; font: inherit; color: #fff; cursor: pointer; display: flex; flex-direction: column; gap: 2px; ' +
+      (on ? 'background: rgba(63,156,251,0.16); border: 1px solid rgba(63,156,251,0.55)' : 'background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10)');
+    const versions = [['orig', 'Original', 'Your file · never changed'], ['d1', 'Draft 1', 'First AI pass · 7 edits'], ['d2', 'Draft 2', 'After "faster intro"']]
+      .map(([id, name, meta]) => ({ name, meta, style: vbox(s.version === id), pick: () => this.setState({ version: id }) }));
+
+    return {
+      views, isAfter: after, isBefore: !after, frameBg,
+      timeLabel: after ? '00:04 / 03:58' : '00:04 / 04:36',
+      examples: ['make the intro faster', 'remove that animation', 'add subtitles in English', 'use calmer music'],
+      versions, cards, count: raw.length,
+      tally: kept + ' kept · ' + undone + ' undone · ' + left + ' to review',
+      keepAll: () => { const dec = {}; raw.forEach(([id]) => { dec[id] = 'keep'; }); this.setState({ dec }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

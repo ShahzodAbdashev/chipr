@@ -1,0 +1,114 @@
+"""Edit ops -> the edited video. The only place that resolves overlaps and maps source time to output time.
+
+Pure: the renderer, the API and the tests all go through build()."""
+from dataclasses import dataclass, field
+from itertools import pairwise
+from typing import Protocol
+
+MIN_SEG = 0.04  # one frame at 25 fps
+
+
+class OpLike(Protocol):
+    kind: str
+    start: float
+    end: float
+    params: dict
+    mode: str
+    decision: str | None
+
+
+def active(op: OpLike) -> bool:
+    return op.decision == "keep" or (op.mode == "auto" and op.decision != "undo")
+
+
+@dataclass
+class Seg:
+    start: float  # source seconds
+    end: float
+    rate: float = 1.0
+    zoom: float = 1.0
+
+    @property
+    def out_len(self) -> float:
+        return (self.end - self.start) / self.rate
+
+
+@dataclass
+class Timeline:
+    segs: list[Seg]
+    overlays: list[OpLike] = field(default_factory=list)  # active template ops, still in source time
+    voice: dict | None = None  # params of the active voice cleanup op
+    captions: bool = False
+    emphasis: list[tuple[float, float, list[str]]] = field(default_factory=list)  # source range + words to highlight
+
+    @property
+    def duration(self) -> float:
+        return sum(s.out_len for s in self.segs)
+
+    def to_out(self, t: float, snap: str = "next") -> float | None:
+        """Source second -> output second. Inside a cut: jump to the next kept frame (or the previous one)."""
+        acc = 0.0
+        prev_end = None
+        for s in self.segs:
+            if t < s.start:
+                if snap == "next":
+                    return acc
+                return prev_end
+            if t < s.end:
+                return acc + (t - s.start) / s.rate
+            acc += s.out_len
+            prev_end = acc
+        return prev_end if snap == "prev" else None
+
+    def span(self, a: float, b: float) -> tuple[float, float] | None:
+        """Output range for source range a..b, or None if all of it was cut."""
+        oa, ob = self.to_out(a, "next"), self.to_out(b, "prev")
+        if oa is None or ob is None or ob - oa < MIN_SEG:
+            return None
+        return oa, ob
+
+
+def _union(ranges: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    out: list[tuple[float, float]] = []
+    for a, b in sorted(ranges):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def build(ops: list[OpLike], duration: float, overlay_kinds: frozenset[str] = frozenset()) -> Timeline:
+    on = [o for o in ops if active(o)]
+    cuts = _union([(max(0.0, o.start), min(duration, o.end)) for o in on if o.kind == "cut"])
+    speeds = [(o.start, o.end, float(o.params.get("rate", 1.0))) for o in on if o.kind == "speed"]
+    zooms = [(o.start, o.end, float(o.params.get("zoom", 1.0))) for o in on if o.kind in ("reframe", "emphasis")]
+
+    kept, t = [], 0.0
+    for a, b in cuts:
+        if a > t:
+            kept.append((t, a))
+        t = max(t, b)
+    if t < duration:
+        kept.append((t, duration))
+
+    marks = sorted({x for a, b, _ in speeds + zooms for x in (a, b)})
+    segs: list[Seg] = []
+    for a, b in kept:
+        cuts_at = [a] + [m for m in marks if a < m < b] + [b]
+        for x, y in pairwise(cuts_at):
+            if y - x < MIN_SEG:
+                continue
+            mid = (x + y) / 2
+            rate = max([r for s, e, r in speeds if s <= mid < e], default=1.0)
+            zoom = max([z for s, e, z in zooms if s <= mid < e], default=1.0)
+            segs.append(Seg(x, y, min(2.0, max(1.0, rate)), min(1.5, max(1.0, zoom))))
+
+    voice = next((o.params for o in on if o.kind == "voice"), None)
+    return Timeline(
+        segs=segs,
+        overlays=sorted([o for o in on if o.kind in overlay_kinds], key=lambda o: o.start),
+        voice=voice,
+        captions=any(o.kind == "captions" for o in on),
+        emphasis=[(o.start, o.end, list(o.params.get("words", []))) for o in on if o.kind == "emphasis"],
+    )

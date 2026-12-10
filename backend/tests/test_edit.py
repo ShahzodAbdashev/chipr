@@ -1,0 +1,123 @@
+"""Timeline, planner, templates and voice chain: the pure parts of the edit workflow."""
+from types import SimpleNamespace
+
+import pytest
+
+from app.services import overlays, planner, quality, timeline
+from app.services.rules import Op
+
+
+def op(kind, start, end, mode="auto", decision=None, **params):
+    return SimpleNamespace(kind=kind, start=start, end=end, mode=mode, decision=decision, params=params)
+
+
+WORDS = [{"w": w, "start": i * 1.0, "end": i * 1.0 + 0.6} for i, w in enumerate(
+    ["salom", "bugun", "biz", "bugun", "biz", "REST", "API", "yozamiz", "birinchi", "router", "ikkinchi", "handler"])]
+
+
+def test_overlapping_ops_stay_separate_and_proposed_never_applied():
+    # the old merge() turned a proposed 30 s cut into an applied one when an auto filler overlapped it
+    ops = [op("cut", 10, 40, mode="proposed"), op("cut", 15, 15.3)]
+    tl = timeline.build(ops, 60)
+    assert [(s.start, s.end) for s in tl.segs] == [(0, 15), (15.3, 60)]
+    ops[0].decision = "keep"
+    assert [(s.start, s.end) for s in timeline.build(ops, 60).segs] == [(0, 10), (40, 60)]
+
+
+def test_undo_speed_zoom_and_time_mapping():
+    ops = [op("cut", 0, 2), op("cut", 5, 6, decision="undo"), op("speed", 10, 20, rate=2.0),
+           op("emphasis", 30, 32, mode="proposed", decision="keep", zoom=1.1, words=["API"])]
+    tl = timeline.build(ops, 40)
+    assert [(s.start, s.end, s.rate, s.zoom) for s in tl.segs] == [
+        (2, 10, 1.0, 1.0), (10, 20, 2.0, 1.0), (20, 30, 1.0, 1.0), (30, 32, 1.0, 1.1), (32, 40, 1.0, 1.0)]
+    assert tl.duration == pytest.approx(33)
+    assert tl.to_out(1.0) == 0.0                    # inside the cut: jumps to the next kept frame
+    assert tl.to_out(15) == pytest.approx(10.5)     # 8 s before + 5 s at 2x
+    assert tl.span(0, 1.5) is None                  # fully cut
+
+
+def test_cleanup_answer_uses_word_numbers_and_lands_on_word_edges():
+    ans = {"edits": [
+        {"kind": "cut", "from": 1, "to": 2, "reason": "restart", "why": "first take", "confidence": 0.9},
+        {"kind": "cut", "from": 99, "to": 100, "confidence": 0.9},          # bad word number: dropped
+        {"kind": "speed", "from": 8, "to": 11, "params": {"rate": 9}, "confidence": 0.6},
+        {"kind": "explode", "from": 1, "to": 2}]}
+    ops = planner.cleanup_ops(ans, WORDS)
+    assert [(o.kind, o.mode) for o in ops] == [("cut", "auto"), ("speed", "proposed")]
+    cut = ops[0]
+    assert WORDS[0]["end"] <= cut.start <= WORDS[1]["start"]  # never into "salom"
+    assert WORDS[2]["end"] <= cut.end <= WORDS[3]["start"]    # never into the second "bugun"
+    assert ops[1].params == {"rate": 2.0} and ops[0].signals["reason"] == "restart"
+
+
+def test_verdicts_confirm_or_return_rule_cuts():
+    filler = Op("cut", 1, 1.3, "Possible filler word 'ya'ni'", 0.6, "proposed", signals={"rule": "filler_word"})
+    sound = Op("cut", 2, 2.3, "Filler sound 'eee'", 0.9, "auto", signals={"rule": "filler"})
+    pause = Op("cut", 3, 5, "Long pause", 0.9, "auto", signals={"rule": "pause"})  # not shown to Claude
+    out = planner.apply_verdicts({"verdicts": {"r1": "cut", "r2": "keep"}}, [filler, sound, pause])
+    assert (filler.mode, sound.mode, pause.mode) == ("auto", "proposed", "auto") and len(out) == 3
+    out = planner.apply_verdicts({"verdicts": {"r1": "keep"}},
+                                 [Op("cut", 1, 2, "x", 0.6, "proposed", signals={"rule": "filler_word"})])
+    assert out == []  # a proposal Claude rejects is not worth the user's time
+
+
+def test_enhance_templates_validated_capped_and_not_overlapping():
+    ans = {"edits": [
+        {"kind": "title", "from": 0, "to": 1, "params": {"text": "REST API"}, "confidence": 0.9},
+        {"kind": "steps", "from": 8, "to": 11, "params": {"heading": "Qadamlar", "items": ["router", "handler"]}, "confidence": 0.8},
+        {"kind": "steps", "from": 9, "to": 10, "params": {"heading": "x", "items": ["one"]}, "confidence": 0.99},  # 1 item: invalid
+        {"kind": "number", "from": 9, "to": 9, "params": {"value": "2", "label": "x"}, "confidence": 0.5},  # overlaps steps
+        {"kind": "term", "from": 0, "to": 1, "params": {"term": "API", "definition": "x"}, "confidence": 0.9},  # first 2 s
+    ]}
+    ops = planner.enhance_ops(ans, WORDS, 12.0)
+    assert [o.kind for o in ops] == ["title", "steps"]
+    assert all(o.mode == "proposed" for o in ops)
+    assert ops[0].end - ops[0].start >= overlays.TEMPLATES["title"].min_s
+
+
+def test_report_turns_word_numbers_into_seconds():
+    r = planner.report({"topic": "REST", "chapters": [{"at": 8, "title": "Router"}, {"at": 500, "title": "bad"}],
+                        "suggestions": [{"at": None, "text": "Add captions"}],
+                        "format": {"main": "both", "clips": [{"from": 5, "to": 7, "why": "hook"}]}}, WORDS)
+    assert r["chapters"] == [{"at": 8.0, "title": "Router"}]
+    assert r["format"]["clips"] == [{"start": 5.0, "end": 7.6, "why": "hook"}]
+    assert r["suggestions"] == [{"at": None, "text": "Add captions"}]
+
+
+def test_prompts_number_words_and_hide_cut_words():
+    cut = Op("cut", 0.9, 2.7, "restart", 0.9, "auto")
+    p = planner.enhance_prompt(WORDS, [cut], [], 12.0)
+    assert "0:salom" in p and "1:bugun" not in p and "3:bugun" in p and '"steps"' in p
+
+
+def test_ass_has_captions_templates_and_uzbek_apostrophe():
+    words = [{"w": "Oʻzbek", "start": 0.0, "end": 0.5}, {"w": "eee", "start": 0.6, "end": 0.9},
+             {"w": "tili", "start": 1.0, "end": 1.4}, {"w": "{x}", "start": 1.5, "end": 1.8}]
+    ops = [op("captions", 0, 3), op("title", 0, 2, text="Oʻzbek tili"), op("cut", 0.55, 0.95)]
+    tl = timeline.build(ops, 3, frozenset(overlays.TEMPLATES))
+    ass = overlays.build_ass(tl, words, 1280, 720)
+    assert "O‘zbek" in ass and "ʻ" not in ass
+    assert "eee" not in ass and "{x}" not in ass and "(x)" in ass
+    assert ass.count(",Cap,") == 3  # one event per spoken word (active-word highlight)
+    assert ",Accent," in ass
+    assert "1\n00:00:00,000 --> " in overlays.build_srt(tl, words)
+
+
+def test_every_template_renders():
+    samples = {"title": {"text": "A"}, "term": {"term": "A", "definition": "B"},
+               "steps": {"heading": "H", "items": ["a", "b"]}, "compare": {"a": "A", "b": "B", "a_items": ["x"], "b_items": ["y"]},
+               "number": {"value": "50%", "label": "L"}, "flow": {"nodes": ["a", "b", "c"]}, "note": {"text": "N"},
+               "recap": {"heading": "H", "points": ["a", "b"]}, "emphasis": {"zoom": 1.1, "words": ["a"]}}
+    assert set(samples) == set(overlays.TEMPLATES)
+    for kind, params in samples.items():
+        assert overlays.clean_params(kind, params) is not None, kind
+        if kind != "emphasis":
+            assert overlays._render(kind, params, 1, 4, 1280, 720), kind
+
+
+def test_voice_chain_fixes_only_what_was_measured():
+    clean, why = quality.voice_chain({"noise_db": -75, "hum": False, "clipped": False})
+    assert not any(f.startswith(("afftdn", "equalizer", "adeclip")) for f in clean) and why == ["voice leveled"]
+    noisy, why = quality.voice_chain({"noise_db": -40, "hum": True, "clipped": True})
+    assert any(f.startswith("afftdn=nr=20") for f in noisy) and "adeclip" in noisy and len(why) == 4
+    assert quality.quality_report({"width": 640, "height": 360}, {"noise_db": -40}, 40)["overall"] < 70

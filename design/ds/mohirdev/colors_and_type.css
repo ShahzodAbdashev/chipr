@@ -1,0 +1,195 @@
+/* =========================================================
+   Mohirdev Design System — colors & type
+   Dark-first, accent-blue, minimal, big bold typography.
+   ========================================================= */
+
+
+@font-face { font-family: "Gilroy"; font-weight: 300; font-style: normal; src: url("fonts/Gilroy-Light.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Gilroy"; font-weight: 400; font-style: normal; src: url("fonts/Gilroy-Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Gilroy"; font-weight: 500; font-style: normal; src: url("fonts/Gilroy-Medium.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Gilroy"; font-weight: 600; font-style: normal; src: url("fonts/Gilroy-Semibold.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Gilroy"; font-weight: 700; font-style: normal; src: url("fonts/Gilroy-Bold.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Gilroy"; font-weight: 800; font-style: normal; src: url("fonts/Gilroy-Extrabold.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Gilroy"; font-weight: 900; font-style: normal; src: url("fonts/Gilroy-Heavy.ttf") format("truetype"); font-display: swap; }
+
+
+:root {
+  /* ---------- Color · Core ------------------------------- */
+  --color-bg:            #000000;
+  --color-bg-elevated:   #0A0A0B;
+  --color-fg:            #FFFFFF;
+  --color-fg-muted:      rgba(255,255,255,0.70);
+  --color-fg-subtle:     rgba(255,255,255,0.55);
+  --color-fg-disabled:   rgba(255,255,255,0.35);
+
+  --color-surface:       rgba(255,255,255,0.05);
+  --color-surface-2:     rgba(255,255,255,0.08);
+  --color-surface-3:     rgba(255,255,255,0.12);
+  --color-border:        rgba(255,255,255,0.10);
+  --color-border-strong: rgba(255,255,255,0.18);
+
+  /* ---------- Color · Accent (brand) --------------------- */
+  --color-accent:        #3F9CFB;
+  --color-accent-hover:  #2B8AE8;
+  --color-accent-press:  #1C49BF;
+  --color-accent-soft:   rgba(63,156,251,0.16);
+  --color-accent-tint:   rgba(63,156,251,0.08);
+  --color-accent-deep:   #102B6E;
+  --color-accent-light:  #8DD3F7;
+
+  /* ---------- Color · Semantic --------------------------- */
+  --color-danger:        #EF4444;
+  --color-success:       #22C55E;
+  --color-warning:       #F59E0B;
+  --color-info:          #3F9CFB;
+
+  /* ---------- Brand gradients ----------------------------
+     Sourced from /Colors/Colors-Foundation2 in the Figma file. */
+  /* Brand gradient — linear fade, bottom #3F9CFB 100% → top #3F9CFB 0% */
+  --gradient-brand:
+    linear-gradient(0deg, #3F9CFB 0%, rgba(63,156,251,0) 100%);
+  /* Arc gradient — 3 colors · bottom #006BFC → middle #91C3FF → top #C3DFFF */
+  --gradient-arc:
+    linear-gradient(0deg, #006BFC 0%, #91C3FF 50%, #C3DFFF 100%);
+  /* Aurora gradient 1 — randomized · #0065E0 → #6BA1FF → #B3CAFC */
+  --gradient-aurora-1:
+    radial-gradient(ellipse 60% 70% at 30% 20%, #B3CAFC 0%, transparent 60%),
+    radial-gradient(ellipse 70% 60% at 75% 40%, #6BA1FF 0%, transparent 65%),
+    radial-gradient(ellipse 90% 80% at 50% 100%, #0065E0 0%, transparent 70%),
+    #001a4a;
+  /* Aurora gradient 2 — randomized · #0065E0 → #6BA1FF → #B3CAFC, different distribution */
+  --gradient-aurora-2:
+    radial-gradient(ellipse 50% 60% at 80% 20%, #B3CAFC 0%, transparent 65%),
+    radial-gradient(ellipse 80% 70% at 25% 60%, #6BA1FF 0%, transparent 70%),
+    radial-gradient(ellipse 100% 80% at 50% 110%, #0065E0 0%, transparent 75%),
+    #00133a;
+  /* Soft glow for hero backgrounds */
+  --gradient-glow:
+    radial-gradient(ellipse 80% 50% at 50% 100%, rgba(63,156,251,0.55), transparent 70%);
+
+  /* Aurora gradient stops (raw values for component-level use) */
+  --aurora-low:  #0065E0;
+  --aurora-mid:  #6BA1FF;
+  --aurora-high: #B3CAFC;
+  --arc-low:     #006BFC;
+  --arc-mid:     #91C3FF;
+  --arc-high:    #C3DFFF;
+
+  /* ---------- Radius ------------------------------------- */
+  --radius-2:  2px;
+  --radius-4:  4px;
+  --radius-6:  6px;
+  --radius-8:  8px;
+  --radius-10: 10px;
+  --radius-12: 12px;
+  --radius-16: 16px;
+  --radius-24: 24px;
+  --radius-full: 999px;
+
+  /* ---------- Spacing scale ------------------------------ */
+  --space-4:  4px;
+  --space-8:  8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-40: 40px;
+  --space-48: 48px;
+  --space-64: 64px;
+  --space-96: 96px;
+
+  /* ---------- Shadows / glow ----------------------------- */
+  --shadow-card:    0 1px 0 rgba(255,255,255,0.04) inset, 0 8px 24px rgba(0,0,0,0.5);
+  --shadow-pop:     0 24px 64px rgba(0,0,0,0.6), 0 2px 0 rgba(255,255,255,0.06) inset;
+  --shadow-accent:  0 8px 32px rgba(63,156,251,0.35);
+  --shadow-focus:   0 0 0 3px rgba(63,156,251,0.35);
+
+  /* ---------- Type ---------------------------------------
+     Manrope for everything. Display sizes use 800 weight. */
+  --font-sans:    "Gilroy", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Gilroy", ui-sans-serif, system-ui, sans-serif;
+  --font-mono:    "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Type scale (px / line-height) */
+  --fs-display: 96px;  --lh-display: 100%;
+  --fs-h1: 56px;       --lh-h1: 64px;
+  --fs-h2: 40px;       --lh-h2: 48px;
+  --fs-h3: 32px;       --lh-h3: 40px;
+  --fs-h4: 24px;       --lh-h4: 32px;
+  --fs-h5: 20px;       --lh-h5: 28px;
+  --fs-h6: 18px;       --lh-h6: 26px;
+  --fs-body-lg: 18px;  --lh-body-lg: 28px;
+  --fs-body: 16px;     --lh-body: 24px;
+  --fs-body-sm: 14px;  --lh-body-sm: 20px;
+  --fs-caption: 12px;  --lh-caption: 16px;
+  --fs-caption-2: 10px;--lh-caption-2: 14px;
+
+  /* ---------- Motion ------------------------------------- */
+  --ease-out:    cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 400ms;
+}
+
+/* =========================================================
+   Base
+   ========================================================= */
+html, body {
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* =========================================================
+   Semantic typography
+   ========================================================= */
+.display, h1.display {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--fs-display);
+  line-height: var(--lh-display);
+  letter-spacing: -0.03em;
+  color: var(--color-fg);
+}
+h1, .h1 { font-weight: 700; font-size: var(--fs-h1); line-height: var(--lh-h1); letter-spacing: -0.02em; }
+h2, .h2 { font-weight: 700; font-size: var(--fs-h2); line-height: var(--lh-h2); letter-spacing: -0.02em; }
+h3, .h3 { font-weight: 600; font-size: var(--fs-h3); line-height: var(--lh-h3); letter-spacing: -0.01em; }
+h4, .h4 { font-weight: 600; font-size: var(--fs-h4); line-height: var(--lh-h4); }
+h5, .h5 { font-weight: 500; font-size: var(--fs-h5); line-height: var(--lh-h5); }
+h6, .h6 { font-weight: 500; font-size: var(--fs-h6); line-height: var(--lh-h6); }
+.body-lg { font-weight: 400; font-size: var(--fs-body-lg); line-height: var(--lh-body-lg); }
+p, .body { font-weight: 400; font-size: var(--fs-body); line-height: var(--lh-body); }
+.body-sm  { font-weight: 400; font-size: var(--fs-body-sm); line-height: var(--lh-body-sm); }
+.caption  { font-weight: 400; font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--color-fg-subtle); }
+.caption-2{ font-weight: 400; font-size: var(--fs-caption-2); line-height: var(--lh-caption-2); color: var(--color-fg-subtle); }
+.eyebrow  { font-weight: 500; font-size: 12px; line-height: 16px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-fg-subtle); }
+code, .code, kbd { font-family: var(--font-mono); font-size: 13px; }
+
+/* =========================================================
+   Surfaces
+   ========================================================= */
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-16);
+  padding: var(--space-24);
+  box-shadow: var(--shadow-card);
+}
+.card-flat {
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-16);
+  padding: var(--space-24);
+}
+.gradient-card {
+  background: var(--gradient-brand);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-16);
+  padding: var(--space-24);
+}

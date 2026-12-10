@@ -1,0 +1,163 @@
+"""ffmpeg layer on generated media: measurements find what was planted, renders have the right length and sync."""
+import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from app.config import Settings
+from app.services import llm, media, overlays, pipeline, quality, render, scribe, timeline
+
+FONTS = Settings().fonts_dir
+
+
+def gen_audio(path: Path, expr: str, seconds: float = 4.0) -> Path:
+    """Mono 48 kHz WAV from an ffmpeg aevalsrc expression."""
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"aevalsrc={expr}:s=48000:d={seconds}", str(path)],
+                   check=True)
+    return path
+
+
+def gen_video(path: Path, seconds: float = 4.0) -> Path:
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size=320x180:rate=25:duration={seconds}",
+                    "-f", "lavfi", "-i", f"sine=f=300:d={seconds}", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-shortest", str(path)], check=True)
+    return path
+
+
+def probe_durations(path: Path) -> dict[str, float]:
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", str(path)],
+                         check=True, capture_output=True, text=True).stdout
+    return {s["codec_type"]: float(s["duration"]) for s in json.loads(out)["streams"]}
+
+
+# A tone for 0-2 s ("speech"), then a quiet 2-4 s pause holding the planted problem.
+TONE = "if(lt(t\\,2)\\,0.3*sin(2*PI*220*t)\\,{pause})"
+
+
+async def test_measure_clean_audio(tmp_path):
+    a = gen_audio(tmp_path / "clean.wav", TONE.format(pause="0"))
+    m = await media.measure_audio(a, [(2.0, 4.0)])
+    assert m["noise_db"] is None and not m["hum"] and not m["clipped"]  # digital silence: nothing to fix
+    chain, _ = quality.voice_chain(m)
+    assert not any(f.startswith("afftdn") for f in chain)
+
+
+async def test_measure_finds_noise(tmp_path):
+    a = gen_audio(tmp_path / "noise.wav", TONE.format(pause="0.02*(random(0)*2-1)"))
+    m = await media.measure_audio(a, [(2.0, 4.0)])
+    assert m["noise_db"] is not None and -55 < m["noise_db"] < -30
+    assert not m["hum"]
+    assert any(f.startswith("afftdn") for f in quality.voice_chain(m)[0])
+
+
+async def test_measure_finds_hum(tmp_path):
+    a = gen_audio(tmp_path / "hum.wav", TONE.format(pause="0.02*sin(2*PI*50*t)"))
+    m = await media.measure_audio(a, [(2.0, 4.0)])
+    assert m["hum"] is True
+    assert any("equalizer=f=50" in f for f in quality.voice_chain(m)[0])
+
+
+async def test_measure_finds_clipping(tmp_path):
+    a = gen_audio(tmp_path / "clip.wav", "clip(3*sin(2*PI*220*t)\\,-1\\,1)")
+    m = await media.measure_audio(a, [])
+    assert m["clipped"] is True and "adeclip" in quality.voice_chain(m)[0]
+
+
+async def test_filter_audio_keeps_length(tmp_path):
+    a = gen_audio(tmp_path / "in.wav", TONE.format(pause="0.02*(random(0)*2-1)"))
+    out = tmp_path / "clean.wav"
+    await media.filter_audio(a, out, quality.voice_chain({"noise_db": -40, "hum": True, "clipped": True})[0])
+    assert probe_durations(out)["audio"] == pytest.approx(4.0, abs=0.02)
+
+
+async def test_visual_signals(tmp_path):
+    motion, brightness = await media.visual_signals(gen_video(tmp_path / "v.mp4"))
+    assert len(motion) == 4 and brightness is not None and 0 < brightness < 255
+
+
+def op(kind, start, end, **params):
+    return SimpleNamespace(kind=kind, start=start, end=end, mode="auto", decision=None, params=params)
+
+
+async def test_render_cuts_speed_zoom_stay_in_sync(tmp_path):
+    video = gen_video(tmp_path / "v.mp4", 6)
+    audio = gen_audio(tmp_path / "a.wav", "0.3*sin(2*PI*220*t)", 6)
+    tl = timeline.build([op("cut", 1, 2), op("speed", 3, 5, rate=2.0), op("reframe", 5, 6, zoom=1.3)], 6)
+    dst = tmp_path / "out.mp4"
+    dur = await render.render(tl, [], video, audio, dst, 320, 180, "25", FONTS)
+    assert dur == pytest.approx(4.0)  # 1 + 1 + 2/2 + 1
+    d = probe_durations(dst)
+    assert d["video"] == pytest.approx(4.0, abs=0.08) and d["audio"] == pytest.approx(d["video"], abs=0.05)
+
+
+async def test_render_without_audio_track(tmp_path):
+    video = gen_video(tmp_path / "v.mp4", 3)
+    dst = tmp_path / "out.mp4"
+    await render.render(timeline.build([op("cut", 0, 1)], 3), [], video, None, dst, 320, 180, "25", FONTS)
+    assert probe_durations(dst)["video"] == pytest.approx(2.0, abs=0.08)
+
+
+async def test_render_refuses_everything_cut(tmp_path):
+    with pytest.raises(ValueError):
+        await render.render(timeline.build([op("cut", 0, 3)], 3), [], tmp_path / "x", None, tmp_path / "o.mp4",
+                            320, 180, "25", FONTS)
+
+
+def test_out_size_keeps_aspect_and_even():
+    assert render.out_size(1920, 1080, 720) == (1280, 720)
+    assert render.out_size(848, 464, 720) == (848, 464)
+    assert render.out_size(1081, 1921, 1080) == (606, 1080)
+
+
+def test_caption_font_is_shipped_and_named_in_styles():
+    assert (FONTS / "Manrope-Bold.ttf").is_file() and (FONTS / "OFL.txt").is_file()
+    assert "Style: Cap,Manrope," in overlays.build_ass(timeline.build([], 1), [], 1280, 720)
+
+
+def test_parse_astats_and_brightness():
+    err = "[Parsed_astats_0 @ 0x1] Overall\n[Parsed_astats_0 @ 0x1] Peak level dB: -0.05\n" \
+          "[Parsed_astats_0 @ 0x1] RMS level dB: -inf\n[Parsed_astats_0 @ 0x1] Peak count: 40.000000\n"
+    s = media._astats(err)
+    assert s["Peak level dB"] == -0.05 and s["RMS level dB"] == float("-inf") and s["Peak count"] == 40
+    text = "frame:0 pts:0 pts_time:0\nlavfi.signalstats.YAVG=100\nlavfi.scene_score=0.5\n" \
+           "frame:1 pts:1 pts_time:0.5\nlavfi.signalstats.YAVG=50\nlavfi.scene_score=0.1\n"
+    assert media.parse_brightness(text) == 75 and media.parse_motion(text) == [0.5]
+
+
+def test_scribe_parse_splits_words_and_events():
+    body = {"language_code": "uzb", "text": "salom", "words": [
+        {"text": "salom", "start": 0.1, "end": 0.5, "type": "word"}, {"text": " ", "start": 0.5, "end": 0.6, "type": "spacing"},
+        {"text": "(cough)", "start": 0.6, "end": 0.9, "type": "audio_event"}]}
+    t = scribe.parse(body)
+    assert t["words"] == [{"w": "salom", "start": 0.1, "end": 0.5}]
+    assert t["events"] == [{"w": "(cough)", "start": 0.6, "end": 0.9}] and t["language"] == "uzb"
+
+
+def test_llm_extract_json():
+    assert llm.extract_json('Sure! ```json\n{"a": {"b": 1}}\n``` done') == {"a": {"b": 1}}
+    with pytest.raises(llm.LLMError):
+        llm.extract_json("no json here")
+
+
+def test_seed_transcript_found_by_file_hash(tmp_path):
+    cfg = Settings(_env_file=None, data_dir=tmp_path)
+    src = tmp_path / "source"
+    src.write_bytes(b"video bytes")
+    assert pipeline.seed_transcript(cfg, src) is None
+    (tmp_path / "seeds").mkdir()
+    import hashlib
+    seed = tmp_path / "seeds" / f"{hashlib.sha256(b'video bytes').hexdigest()}.transcript.json"
+    seed.write_text('{"words": []}')
+    assert pipeline.seed_transcript(cfg, src) == seed
+
+
+async def test_render_with_all_silent_audio(tmp_path):
+    video = gen_video(tmp_path / "v.mp4", 3)
+    audio = gen_audio(tmp_path / "a.wav", "0", 3)
+    m = await media.measure_audio(audio, [(0.0, 3.0)])
+    assert m["lufs"] < -60  # pipeline then renders without the track's (non-)sound
+    dst = tmp_path / "out.mp4"
+    await render.render(timeline.build([], 3), [], video, None, dst, 320, 180, "25", FONTS)
+    assert probe_durations(dst)["audio"] == pytest.approx(3.0, abs=0.08)

@@ -1,0 +1,25 @@
+# deps / builds
+node_modules/
+dist/
+backend/.venv/
+
+# secrets: keys live in backend/.env only
+.env
+.env.*
+!.env.example
+
+# user media, renders, seeds (videos of real people, never public)
+backend/data/
+
+# caches and test output
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+e2e/.tmp/
+e2e/.results/
+e2e/.report/
+e2e/.shots/
+*.log
+.DS_Store

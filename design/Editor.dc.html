@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Editor</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./ds/mohirdev/colors_and_type.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#000}
+a{color:#3F9CFB}a:hover{color:#8DD3F7}
+</style>
+</helmet>
+<div style="min-height: 960px; background: #000000; color: #FFFFFF; font-family: Gilroy, Manrope, system-ui, sans-serif; display: flex; flex-direction: column; font-size: 13px">
+
+  <header style="min-height: 48px; padding: 0 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid rgba(255,255,255,0.10); background: #0A0A0B">
+    <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap">
+      <div style="width: 28px; height: 28px; border-radius: 8px; background: #3F9CFB; display: flex; align-items: center; justify-content: center">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+      </div>
+      <nav aria-label="Menu" style="display: flex; gap: 2px; flex-wrap: wrap">
+        <sc-for list="{{menus}}" as="m" hint-placeholder-count="7">
+          <button style="height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: rgba(255,255,255,0.70); font: inherit; font-size: 13px">{{m}}</button>
+        </sc-for>
+      </nav>
+    </div>
+    <div style="font-size: 13px; color: rgba(255,255,255,0.70)">Lesson 04 · REST API in Go <span style="color: rgba(255,255,255,0.55)">· saved</span></div>
+    <div style="display: flex; align-items: center; gap: 8px">
+      <a href="Draft.dc.html" style="height: 32px; padding: 0 10px 0 6px; border-radius: 8px; border: 1px solid rgba(63,156,251,0.55); background: rgba(63,156,251,0.08); display: inline-flex; align-items: center; gap: 8px; color: #8DD3F7; text-decoration: none; font-size: 12px; font-weight: 700">
+        <span aria-hidden="true" style="width: 30px; height: 18px; border-radius: 999px; background: #3F9CFB; position: relative; display: inline-block"><span style="position: absolute; top: 3px; right: 3px; width: 12px; height: 12px; border-radius: 999px; background: #000"></span></span>
+        Pro mode · back to simple
+      </a>
+      <button aria-label="Undo" style="width: 32px; height: 32px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); background: rgba(255,255,255,0.05); color: #fff; display: inline-flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"></path><path d="M4 9h11a5 5 0 0 1 0 10h-3"></path></svg></button>
+      <button aria-label="Redo" style="width: 32px; height: 32px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); background: rgba(255,255,255,0.05); color: #fff; display: inline-flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"></path><path d="M20 9H9a5 5 0 0 0 0 10h3"></path></svg></button>
+      <button style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.05); color: #fff; font: inherit; font-weight: 600">Share</button>
+      <a href="Export.dc.html" style="height: 32px; padding: 0 14px; border-radius: 8px; background: #3F9CFB; color: #000; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; text-decoration: none">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>Export
+      </a>
+    </div>
+  </header>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 1px; background: rgba(255,255,255,0.10)">
+
+    <section aria-label="Library" style="flex: 1 1 280px; min-width: 0; height: 560px; background: #000; display: flex; flex-direction: column">
+      <div role="tablist" style="display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid rgba(255,255,255,0.10)">
+        <sc-for list="{{leftTabs}}" as="t" hint-placeholder-count="4">
+          <button onClick="{{t.pick}}" style="{{t.style}}">{{t.label}}</button>
+        </sc-for>
+      </div>
+      <div style="flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px">
+
+        <sc-if value="{{isMedia}}" hint-placeholder-val="{{ true }}">
+          <button style="height: 36px; border-radius: 10px; border: 1px dashed rgba(63,156,251,0.55); background: rgba(63,156,251,0.08); color: #8DD3F7; font: inherit; font-weight: 600">Import media</button>
+          <sc-for list="{{media}}" as="md" hint-placeholder-count="5">
+            <div style="display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10)">
+              <div aria-hidden="true" style="{{md.thumb}}"></div>
+              <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+                <span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{md.name}}</span>
+                <span style="font-size: 12px; color: rgba(255,255,255,0.55)">{{md.meta}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </sc-if>
+
+        <sc-if value="{{isAnim}}" hint-placeholder-val="{{ false }}">
+          <p style="margin: 0 0 4px; font-size: 12px; line-height: 18px; color: rgba(255,255,255,0.55)">Drop one on the timeline · AI fits it to the words spoken there</p>
+          <sc-for list="{{anims}}" as="an" hint-placeholder-count="5">
+            <div style="padding: 10px; border-radius: 10px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); display: flex; flex-direction: column; gap: 6px; cursor: grab">
+              <div style="display: flex; justify-content: space-between; gap: 8px">
+                <span style="font-weight: 600">{{an.name}}</span>
+                <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: rgba(255,255,255,0.55)">{{an.at}}</span>
+              </div>
+              <span style="align-self: flex-start; padding: 2px 8px; border-radius: 999px; background: rgba(63,156,251,0.16); color: #8DD3F7; font-size: 12px">“{{an.word}}”</span>
+            </div>
+          </sc-for>
+        </sc-if>
+
+        <sc-if value="{{isSfx}}" hint-placeholder-val="{{ false }}">
+          <sc-for list="{{sfx}}" as="fx" hint-placeholder-count="6">
+            <div style="display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10)">
+              <button aria-label="Preview sound" style="width: 28px; height: 28px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.18); background: transparent; color: #fff; display: inline-flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20"></polygon></svg></button>
+              <span style="flex: 1; font-weight: 600">{{fx.name}}</span>
+              <span style="font-size: 12px; color: #8DD3F7">{{fx.hint}}</span>
+            </div>
+          </sc-for>
+        </sc-if>
+
+        <sc-if value="{{isApps}}" hint-placeholder-val="{{ false }}">
+          <p style="margin: 0 0 4px; font-size: 12px; line-height: 18px; color: rgba(255,255,255,0.55)">Apps read your video content · pick what to add</p>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+            <sc-for list="{{apps}}" as="ap" hint-placeholder-count="6">
+              <div style="padding: 12px; border-radius: 12px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); display: flex; flex-direction: column; gap: 8px">
+                <div aria-hidden="true" style="width: 28px; height: 28px; border-radius: 8px; background: rgba(63,156,251,0.16); color: #3F9CFB; display: flex; align-items: center; justify-content: center; font-weight: 800">{{ap.letter}}</div>
+                <span style="font-weight: 600; line-height: 16px">{{ap.name}}</span>
+                <span style="font-size: 11px; line-height: 15px; color: rgba(255,255,255,0.55)">{{ap.text}}</span>
+                <button style="height: 28px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.18); background: transparent; color: #fff; font: inherit; font-size: 12px; font-weight: 600">{{ap.cta}}</button>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+      </div>
+    </section>
+
+    <section aria-label="Program monitor" style="flex: 999 1 560px; min-width: 0; height: 560px; background: #000; display: flex; flex-direction: column; padding: 16px; box-sizing: border-box; gap: 12px">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap">
+        <span style="font-weight: 600; color: rgba(255,255,255,0.70)">Program · Sequence 01</span>
+        <div style="display: flex; gap: 4px">
+          <sc-for list="{{ratios}}" as="r" hint-placeholder-count="3">
+            <button onClick="{{r.pick}}" style="{{r.style}}">{{r.label}}</button>
+          </sc-for>
+        </div>
+      </div>
+      <div style="flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #0A0A0B; border-radius: 12px; border: 1px solid rgba(255,255,255,0.10)">
+        <div style="{{frameStyle}}">
+          <div aria-hidden="true" style="position: absolute; inset: 0; background: radial-gradient(ellipse 50% 60% at 80% 20%, #B3CAFC 0%, transparent 65%), radial-gradient(ellipse 80% 70% at 25% 60%, #6BA1FF 0%, transparent 70%), radial-gradient(ellipse 100% 80% at 50% 110%, #0065E0 0%, transparent 75%), #00133a"></div>
+          <div style="position: absolute; top: 14%; left: 0; right: 0; display: flex; justify-content: center">
+            <span style="padding: 6px 14px; border-radius: 10px; background: #FFFFFF; color: #000; font-weight: 800; font-size: 26px; letter-spacing: -0.02em; box-shadow: 0 8px 32px rgba(63,156,251,0.35)">REST API</span>
+          </div>
+          <div style="position: absolute; left: 6%; bottom: 26%; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-left: 3px solid #3F9CFB; background: rgba(0,0,0,0.6)">
+            <span style="font-weight: 700; font-size: 14px">Speaker name</span>
+            <span style="font-size: 11px; color: rgba(255,255,255,0.70)">Backend developer</span>
+          </div>
+          <div style="position: absolute; left: 8%; right: 8%; bottom: 7%; text-align: center">
+            <span style="padding: 4px 10px; border-radius: 6px; background: rgba(0,0,0,0.72); font-weight: 600; font-size: 15px; line-height: 24px">Today we build a <span style="color: #8DD3F7">REST API</span> in Go</span>
+          </div>
+        </div>
+      </div>
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap">
+        <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #8DD3F7">00:00:12:08</span>
+        <div style="display: flex; align-items: center; gap: 8px">
+          <button aria-label="Back 5 seconds" style="width: 36px; height: 36px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.10); background: rgba(255,255,255,0.05); color: #fff; display: inline-flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5"></line></svg></button>
+          <button onClick="{{togglePlay}}" aria-label="{{playLabel}}" style="width: 44px; height: 44px; border-radius: 999px; border: 0; background: #3F9CFB; color: #000; display: inline-flex; align-items: center; justify-content: center">
+            <sc-if value="{{playing}}" hint-placeholder-val="{{ false }}">
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>
+            </sc-if>
+            <sc-if value="{{paused}}" hint-placeholder-val="{{ true }}">
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20"></polygon></svg>
+            </sc-if>
+          </button>
+          <button aria-label="Forward 5 seconds" style="width: 36px; height: 36px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.10); background: rgba(255,255,255,0.05); color: #fff; display: inline-flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg></button>
+        </div>
+        <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: rgba(255,255,255,0.55)">03:58:00</span>
+      </div>
+    </section>
+
+    <section aria-label="Assistant" style="flex: 1 1 320px; min-width: 0; height: 560px; background: #000; display: flex; flex-direction: column">
+      <div role="tablist" style="display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid rgba(255,255,255,0.10)">
+        <sc-for list="{{rightTabs}}" as="t" hint-placeholder-count="2">
+          <button onClick="{{t.pick}}" style="{{t.style}}">{{t.label}}</button>
+        </sc-for>
+      </div>
+
+      <sc-if value="{{isChat}}" hint-placeholder-val="{{ true }}">
+        <div style="flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px">
+          <sc-for list="{{chat}}" as="c" hint-placeholder-count="4">
+            <div style="{{c.wrap}}">
+              <span style="font-size: 13px; line-height: 19px">{{c.text}}</span>
+              <sc-if value="{{c.ai}}" hint-placeholder-val="{{ false }}">
+                <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                  <button style="height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.18); background: transparent; color: #fff; font: inherit; font-size: 12px">Show on timeline</button>
+                  <button style="height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.18); background: transparent; color: #fff; font: inherit; font-size: 12px">Undo</button>
+                </div>
+              </sc-if>
+            </div>
+          </sc-for>
+        </div>
+        <div style="padding: 12px; border-top: 1px solid rgba(255,255,255,0.10); display: flex; flex-direction: column; gap: 8px">
+          <div style="display: flex; gap: 6px; flex-wrap: wrap">
+            <sc-for list="{{suggest}}" as="s" hint-placeholder-count="3">
+              <button style="height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(63,156,251,0.55); background: rgba(63,156,251,0.08); color: #8DD3F7; font: inherit; font-size: 12px">{{s}}</button>
+            </sc-for>
+          </div>
+          <div style="display: flex; gap: 8px">
+            <label for="ask" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Ask AI to edit</label>
+            <input id="ask" placeholder="ask AI to edit this video…" style="flex: 1; min-width: 0; height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.05); color: #fff; font: inherit; font-size: 13px; outline: none">
+            <button aria-label="Send" style="width: 40px; height: 40px; border-radius: 10px; border: 0; background: #3F9CFB; color: #000; display: inline-flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg></button>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{isProps}}" hint-placeholder-val="{{ false }}">
+        <div style="flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px">
+          <div style="display: flex; flex-direction: column; gap: 2px">
+            <span style="font-size: 12px; color: rgba(255,255,255,0.55)">Selected clip</span>
+            <span style="font-weight: 700; font-size: 15px">{{selName}}</span>
+            <span style="font-size: 12px; color: #8DD3F7">{{selTrack}}</span>
+          </div>
+          <sc-for list="{{props}}" as="p" hint-placeholder-count="5">
+            <div style="display: flex; flex-direction: column; gap: 6px">
+              <div style="display: flex; justify-content: space-between"><span style="color: rgba(255,255,255,0.70)">{{p.label}}</span><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px">{{p.value}}</span></div>
+              <div aria-hidden="true" style="height: 4px; border-radius: 999px; background: rgba(255,255,255,0.12); position: relative"><div style="{{p.fill}}"></div></div>
+            </div>
+          </sc-for>
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <span style="color: rgba(255,255,255,0.70)">Animation in</span>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap">
+              <span style="padding: 4px 10px; border-radius: 999px; background: rgba(63,156,251,0.16); border: 1px solid rgba(63,156,251,0.55); color: #8DD3F7; font-size: 12px">Pop</span>
+              <span style="padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.10); color: rgba(255,255,255,0.70); font-size: 12px">Slide up</span>
+              <span style="padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.10); color: rgba(255,255,255,0.70); font-size: 12px">Type on</span>
+              <span style="padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.10); color: rgba(255,255,255,0.70); font-size: 12px">Fade</span>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+    </section>
+  </div>
+
+  <section aria-label="Timeline" style="flex: 1; min-height: 352px; border-top: 1px solid rgba(255,255,255,0.10); background: #0A0A0B; display: flex; flex-direction: column">
+    <div style="height: 40px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid rgba(255,255,255,0.10); flex-wrap: wrap">
+      <div style="display: flex; gap: 4px">
+        <sc-for list="{{tools}}" as="tl" hint-placeholder-count="5">
+          <button aria-label="{{tl.label}}" style="{{tl.style}}"><span style="font-size: 12px; font-weight: 600">{{tl.short}}</span></button>
+        </sc-for>
+      </div>
+      <span style="font-size: 12px; color: rgba(255,255,255,0.55)">Click a clip to select · drag to move · AI edits are marked blue</span>
+    </div>
+    <div style="flex: 1; overflow-x: auto">
+      <div style="min-width: 960px; display: flex; flex-direction: column; position: relative">
+        <div style="display: flex; height: 24px; border-bottom: 1px solid rgba(255,255,255,0.10)">
+          <div style="width: 140px; flex: none"></div>
+          <div style="flex: 1; display: flex; justify-content: space-between; padding: 0 4px; align-items: center; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: rgba(255,255,255,0.55)">
+            <span>00:00</span><span>00:30</span><span>01:00</span><span>01:30</span><span>02:00</span><span>02:30</span><span>03:00</span><span>03:30</span>
+          </div>
+        </div>
+        <sc-for list="{{tracks}}" as="tr" hint-placeholder-count="6">
+          <div style="display: flex; height: 44px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+            <div style="width: 140px; flex: none; padding: 0 12px; display: flex; align-items: center; gap: 8px; border-right: 1px solid rgba(255,255,255,0.10)">
+              <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: rgba(255,255,255,0.55); width: 20px">{{tr.id}}</span>
+              <span style="font-weight: 600; font-size: 12px">{{tr.name}}</span>
+            </div>
+            <div style="flex: 1; position: relative">
+              <sc-for list="{{tr.clips}}" as="cl" hint-placeholder-count="3">
+                <button onClick="{{cl.pick}}" aria-label="{{cl.label}}" style="{{cl.style}}"><span style="overflow: hidden; white-space: nowrap; text-overflow: ellipsis">{{cl.label}}</span></button>
+              </sc-for>
+            </div>
+          </div>
+        </sc-for>
+        <div aria-hidden="true" style="position: absolute; top: 0; bottom: 0; left: calc(140px + (100% - 140px) * 0.052); width: 2px; background: #FFFFFF; box-shadow: 0 0 12px #3F9CFB"></div>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { left: 'anim', right: 'chat', ratio: '16:9', playing: false, sel: 'a1' };
+  }
+  renderVals() {
+    const s = this.state;
+    const tab = (on) => 'flex: 1; height: 32px; border-radius: 8px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; ' +
+      (on ? 'background: rgba(63,156,251,0.16); border: 1px solid rgba(63,156,251,0.55); color: #8DD3F7' : 'background: transparent; border: 1px solid transparent; color: rgba(255,255,255,0.70)');
+    const leftTabs = [['media', 'Media'], ['anim', 'Animations'], ['sfx', 'Sound FX'], ['apps', 'Apps']]
+      .map(([id, label]) => ({ label, style: tab(s.left === id), pick: () => this.setState({ left: id }) }));
+    const rightTabs = [['chat', 'AI assistant'], ['props', 'Properties']]
+      .map(([id, label]) => ({ label, style: tab(s.right === id), pick: () => this.setState({ right: id }) }));
+
+    const pill = (on) => 'height: 28px; padding: 0 10px; border-radius: 8px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; ' +
+      (on ? 'background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.18); color: #fff' : 'background: transparent; border: 1px solid rgba(255,255,255,0.10); color: rgba(255,255,255,0.70)');
+    const ratios = ['16:9', '9:16', '1:1'].map((r) => ({ label: r, style: pill(s.ratio === r), pick: () => this.setState({ ratio: r }) }));
+    const dims = { '16:9': 'width: 100%; max-width: 640px; aspect-ratio: 16 / 9', '9:16': 'height: 92%; aspect-ratio: 9 / 16', '1:1': 'height: 92%; aspect-ratio: 1 / 1' };
+    const frameStyle = 'position: relative; overflow: hidden; border-radius: 6px; ' + dims[s.ratio];
+
+    const media = [
+      ['lesson-04-raw.mp4', 'Video · 04:36 · 1080p', 'linear-gradient(135deg,#0065E0,#6BA1FF)'],
+      ['Transcript', 'Auto · 612 words', 'rgba(63,156,251,0.16)'],
+      ['screen-recording.mov', 'Video · 02:10', 'linear-gradient(135deg,#102B6E,#3F9CFB)'],
+      ['calm-tech-loop.wav', 'Music · from library', 'rgba(255,255,255,0.12)'],
+      ['logo-intro.mp4', 'Brand kit · 00:03', 'linear-gradient(135deg,#91C3FF,#006BFC)']
+    ].map(([name, meta, bg]) => ({ name, meta, thumb: 'width: 52px; height: 32px; border-radius: 6px; flex: none; background: ' + bg }));
+
+    const anims = [
+      ['Pop title', 'REST API', '00:04'], ['Kinetic type', 'router', '00:12'], ['Lower third', 'my name is', '00:02'],
+      ['Code highlight', 'handler', '00:41'], ['Counter', 'ten minutes', '01:05']
+    ].map(([name, word, at]) => ({ name, word, at }));
+
+    const sfx = [['Whoosh', '3 spots found'], ['Pop', 'on titles'], ['Keyboard click', 'code scenes'], ['Rise', 'before reveal'], ['Soft impact', ''], ['Notification', '']]
+      .map(([name, hint]) => ({ name, hint }));
+
+    const apps = [
+      ['S', 'Stock footage', 'B-roll matched to what you say', 'Open'],
+      ['M', 'Music library', 'Tracks that fit the mood', 'Open'],
+      ['B', 'Brand kit', 'Your fonts, colors and intro', 'Connect'],
+      ['T', 'Translate', 'Captions and dubbing', 'Connect'],
+      ['P', 'Thumbnail maker', 'From your best frame', 'Open'],
+      ['R', 'Social publisher', 'Post to your channels', 'Connect']
+    ].map(([letter, name, text, cta]) => ({ letter, name, text, cta }));
+
+    const chat = [
+      [false, 'Cut all the silences and add captions in my brand colors'],
+      [true, 'Done · removed long pauses and added captions on track T1 in your brand blue.'],
+      [false, 'Add a whoosh every time code appears on screen'],
+      [true, 'Added whooshes at the 3 code reveals on track A2.']
+    ].map(([ai, text]) => ({
+      ai, text,
+      wrap: 'display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; max-width: 88%; ' +
+        (ai ? 'align-self: flex-start; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10)' : 'align-self: flex-end; background: rgba(63,156,251,0.16); border: 1px solid rgba(63,156,251,0.35)')
+    }));
+    const suggest = ['Make a 9:16 version', 'Add an intro', 'Balance audio levels'];
+
+    const kinds = {
+      cap: ['rgba(63,156,251,0.16)', 'rgba(63,156,251,0.55)', '#8DD3F7'],
+      anim: ['#3F9CFB', '#3F9CFB', '#000000'],
+      vid: ['rgba(255,255,255,0.12)', 'rgba(255,255,255,0.18)', '#FFFFFF'],
+      voice: ['rgba(34,197,94,0.14)', 'rgba(34,197,94,0.45)', '#FFFFFF'],
+      sfx: ['rgba(245,158,11,0.16)', 'rgba(245,158,11,0.55)', '#FFFFFF'],
+      music: ['rgba(141,211,247,0.12)', 'rgba(141,211,247,0.40)', '#FFFFFF']
+    };
+    let selName = '', selTrack = '';
+    const mk = (trackName, kind, list) => list.map(([id, label, left, width]) => {
+      const [bg, bd, fg] = kinds[kind];
+      const on = s.sel === id;
+      if (on) { selName = label; selTrack = trackName; }
+      const wave = kind === 'voice' ? 'background-image: repeating-linear-gradient(90deg, rgba(34,197,94,0.55) 0 2px, transparent 2px 5px); background-size: 100% 50%; background-repeat: no-repeat; background-position: 0 60%; ' : '';
+      return {
+        label,
+        pick: () => this.setState({ sel: id, right: 'props' }),
+        style: 'position: absolute; top: 6px; bottom: 6px; left: ' + left + '%; width: ' + width + '%; border-radius: 6px; padding: 0 8px; display: flex; align-items: center; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; text-align: left; overflow: hidden; ' +
+          'background-color: ' + bg + '; color: ' + fg + '; ' + wave +
+          (on ? 'border: 2px solid #FFFFFF; box-shadow: 0 0 0 3px rgba(63,156,251,0.35)' : 'border: 1px solid ' + bd)
+      };
+    });
+    const tracks = [
+      { id: 'T1', name: 'Captions', clips: mk('T1 · Captions', 'cap', [['c1', 'Today we build…', 0.5, 9], ['c2', 'First, the router', 10, 8], ['c3', 'Handlers', 19, 10], ['c4', 'Run it', 31, 7], ['c5', 'JSON response', 40, 12], ['c6', 'Wrap up', 54, 9]]) },
+      { id: 'V2', name: 'Animations', clips: mk('V2 · Animations', 'anim', [['a1', 'Pop title · REST API', 1.5, 7], ['a2', 'Kinetic · router', 10.5, 6], ['a3', 'Code highlight', 19.5, 7], ['a4', 'Counter', 33, 5]]) },
+      { id: 'V1', name: 'Video', clips: mk('V1 · Video', 'vid', [['v1', 'lesson-04-raw · 1', 0, 18], ['v2', 'screen-recording', 18.3, 21], ['v3', 'lesson-04-raw · 2', 39.6, 24]]) },
+      { id: 'A1', name: 'Voice', clips: mk('A1 · Voice', 'voice', [['vo1', 'Voice', 0, 18], ['vo2', 'Voice', 18.3, 21], ['vo3', 'Voice', 39.6, 24]]) },
+      { id: 'A2', name: 'Sound FX', clips: mk('A2 · Sound FX', 'sfx', [['s1', 'Whoosh', 9.5, 3], ['s2', 'Whoosh', 19, 3], ['s3', 'Pop', 1.5, 2.5], ['s4', 'Whoosh', 41, 3]]) },
+      { id: 'A3', name: 'Music', clips: mk('A3 · Music', 'music', [['m1', 'calm-tech-loop.wav · ducked under voice', 0, 63.6]]) }
+    ];
+    const props = [['Position X', '50%', 50], ['Scale', '112%', 56], ['Opacity', '100%', 100], ['Duration', '00:02:10', 30], ['Ease', 'out-quint', 70]]
+      .map(([label, value, pct]) => ({ label, value, fill: 'position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: #3F9CFB; width: ' + pct + '%' }));
+
+    const tools = [['Select', 'V', true], ['Razor', 'C', false], ['Ripple', 'B', false], ['Text', 'T', false], ['Snap', 'S', true]]
+      .map(([label, short, on]) => ({ label, short, style: 'width: 32px; height: 28px; border-radius: 6px; color: #fff; ' + (on ? 'background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.18)' : 'background: transparent; border: 1px solid rgba(255,255,255,0.10)') }));
+
+    return {
+      menus: ['File', 'Edit', 'Clip', 'Sequence', 'AI', 'Window', 'Help'],
+      leftTabs, rightTabs, ratios, frameStyle,
+      isMedia: s.left === 'media', isAnim: s.left === 'anim', isSfx: s.left === 'sfx', isApps: s.left === 'apps',
+      isChat: s.right === 'chat', isProps: s.right === 'props',
+      media, anims, sfx, apps, chat, suggest, tracks, props, tools,
+      selName: selName || 'Nothing selected', selTrack,
+      playing: s.playing, paused: !s.playing, playLabel: s.playing ? 'Pause' : 'Play',
+      togglePlay: () => this.setState({ playing: !s.playing })
+    };
+  }
+}
+</script>
+</body>
+</html>

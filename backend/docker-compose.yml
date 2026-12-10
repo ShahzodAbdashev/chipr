@@ -1,0 +1,11 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: chipr
+      POSTGRES_PASSWORD: chipr
+      POSTGRES_DB: chipr
+    ports: ["127.0.0.1:54329:5432"]
+    volumes: [chipr-pg:/var/lib/postgresql/data]
+volumes:
+  chipr-pg:

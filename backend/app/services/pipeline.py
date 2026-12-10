@@ -1,0 +1,224 @@
+"""Runs the pipeline for one project and writes progress events. Step names match the agents on the frontend.
+
+ingest -> speech -> tone (pauses) -> sound (measure + clean voice) -> cut (rules, motion) -> Claude cleanup
+-> Claude enhance + report -> captions -> save ops -> render Draft 1.
+Re-renders (after keep/undo) and the export go through the same render_project()."""
+import asyncio
+import hashlib
+import json
+import logging
+from pathlib import Path
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app import repo
+from app.config import Settings
+from app.db import EditOp, Project
+from app.services import llm, media, overlays, planner, quality, render, rules, scribe, timeline
+from app.services.rules import Op
+
+log = logging.getLogger(__name__)
+OVERLAY_KINDS = frozenset(overlays.TEMPLATES)
+RENDERS = {"draft": ("proxy.mp4", "draft.mp4", 720, 26), "export": ("source", "export.mp4", 1080, 20)}
+_locks: dict[str, asyncio.Lock] = {}  # ponytail: in-process lock; a job queue owns this once workers are separate
+
+
+def project_dir(settings: Settings, project_id: str) -> Path:
+    return settings.data_dir / "projects" / project_id
+
+
+def seed_transcript(settings: Settings, source: Path) -> Path | None:
+    seeds = settings.data_dir / "seeds"
+    if not seeds.is_dir():
+        return None
+    h = hashlib.sha256()
+    with source.open("rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    path = seeds / f"{h.hexdigest()}.transcript.json"
+    return path if path.is_file() else None
+
+
+def load_words(d: Path) -> list[dict]:
+    f = d / "transcript.json"
+    return json.loads(f.read_text())["words"] if f.is_file() else []
+
+
+async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: Settings) -> None:
+    # ponytail: runs in-process as a background task; move to Temporal/Hatchet when jobs must survive restarts
+    d = project_dir(settings, project_id)
+    async with sm() as s:
+        p = await repo.get_project(s, project_id)
+        if p is None:
+            return
+
+        async def emit(step: str, status: str, pct: int, msg: str = "") -> None:
+            await repo.add_event(s, project_id, step, status, pct, msg)
+
+        try:
+            p.status = "processing"
+            await s.commit()
+
+            # 1 · ingest
+            await emit("orchestrator", "working", 10, "Reading your video")
+            meta = await media.probe(d / "source")
+            p.meta, p.duration = meta, meta["duration"]
+            dur = meta["duration"]
+            await s.commit()
+            await emit("orchestrator", "working", 40, "Making a light preview copy")
+            await media.make_proxy(d / "source", d / "proxy.mp4")
+            if meta["has_audio"]:
+                await media.extract_audio(d / "source", d / "audio16k.wav")
+                await media.extract_audio(d / "source", d / "audio48k.wav", 48000)
+            await emit("orchestrator", "done", 100, f"{meta['width']}×{meta['height']} · {dur:.0f} s")
+
+            words: list[dict] = []
+            events: list[dict] = []
+            silences: list[tuple[float, float]] = []
+            ops: list[Op] = []
+            audio_m: dict | None = None
+            if not meta["has_audio"]:
+                for step in ("speech", "sound", "tone"):
+                    await emit(step, "skipped", 100, "Video has no sound")
+            else:
+                # 2a · speech
+                if settings.elevenlabs_api_key:
+                    await emit("speech", "working", 20, "Writing the transcript")
+                    try:
+                        t = await scribe.transcribe(d / "audio16k.wav", settings.elevenlabs_api_key, settings.scribe_model)
+                        (d / "transcript.json").write_text(json.dumps(t, ensure_ascii=False))
+                        words, events = t["words"], t.get("events", [])
+                        await emit("speech", "done", 100, f"{len(words)} words · {t['language'] or '?'}")
+                    except Exception as e:  # speech is optional: keep going with silence cuts
+                        log.exception("scribe failed")
+                        await emit("speech", "failed", 100, f"Transcript failed: {type(e).__name__}")
+                elif (seed := seed_transcript(settings, d / "source")) is not None:
+                    # development without Scribe: a known video (scripts/make_seed.py) brings its own transcript
+                    (d / "transcript.json").write_text(seed.read_text())
+                    t = json.loads(seed.read_text())
+                    words, events = t["words"], t.get("events", [])
+                    await emit("speech", "done", 100, f"{len(words)} words · seed transcript (dev)")
+                else:
+                    await emit("speech", "skipped", 100, "No ELEVENLABS_API_KEY set")
+
+                # 3 · pauses
+                await emit("tone", "working", 30, "Listening for pauses")
+                silences = await media.detect_silences(d / "audio16k.wav", dur, settings.silence_db, settings.min_pause_s)
+                await emit("tone", "done", 100, f"{len(silences)} long pauses")
+
+                # 2b · sound: measure, then fix only what is wrong
+                await emit("sound", "working", 30, "Measuring noise, hum and loudness")
+                audio_m = await media.measure_audio(d / "audio48k.wav", silences)
+                chain, why = quality.voice_chain(audio_m)
+                await emit("sound", "working", 60, "Cleaning your voice")
+                await media.filter_audio(d / "audio48k.wav", d / "clean.wav", chain)
+                ops.append(Op("voice", 0.0, dur, "Cleaned your voice: " + ", ".join(why), 0.9, "auto", "sound",
+                              {"chain": chain}, {"audio": audio_m}))
+                await emit("sound", "done", 100, why[0].capitalize() if len(why) == 1 else f"{len(why)} fixes · {why[0]}")
+
+            # 5a · rule cuts
+            await emit("cut", "working", 20, "Watching the picture for movement")
+            motion, brightness = await media.visual_signals(d / "proxy.mp4")
+            await emit("cut", "working", 50, "Finding pauses, filler words and moving-around parts")
+            cuts = rules.plan_rule_cuts(silences, words, dur, settings.min_pause_s, settings.pause_pad_s, motion, events)
+            await emit("cut", "done", 100, f"{len(cuts)} rule cuts")
+
+            # 5b · Claude: cleanup, then enhance + report on what is left
+            ai_report: dict = {}
+            notes: list[dict] = []
+            summary = ""
+            if words and settings.llm_backend:
+                await emit("cut", "working", 60, "AI cleanup: restarts, repeats, mistakes, forgotten points")
+                try:
+                    ans = await llm.ask_json(planner.cleanup_prompt(words, motion, cuts, dur), settings)
+                    cuts = planner.apply_verdicts(ans, cuts)
+                    ai = planner.cleanup_ops(ans, words)
+                    notes = planner.cleanup_notes(ans, words)
+                    summary = str(ans.get("summary", ""))[:300]
+                    cuts = sorted(cuts + ai, key=lambda o: o.start)
+                    await emit("cut", "done", 100, f"{len(cuts)} cuts · {len(ai)} from AI · {len(notes)} notes")
+                except Exception as e:  # AI is a bonus: rule cuts still make a draft
+                    log.exception("cleanup failed")
+                    await emit("cut", "failed", 100, f"AI cleanup failed: {type(e).__name__}")
+                await emit("animation", "working", 40, "AI: picking moments to explain visually, writing the report")
+                try:
+                    ans = await llm.ask_json(planner.enhance_prompt(words, cuts, notes, dur), settings)
+                    anims = planner.enhance_ops(ans, words, dur)
+                    ai_report = planner.report(ans, words)
+                    cuts += anims
+                    await emit("animation", "done", 100, f"{len(anims)} animations suggested")
+                except Exception as e:  # AI is a bonus: the draft still renders
+                    log.exception("enhance failed")
+                    await emit("animation", "failed", 100, f"AI enhance failed: {type(e).__name__}")
+            else:
+                await emit("animation", "skipped", 100, "Needs a transcript and LLM_BACKEND")
+            ops += cuts
+            if words:
+                ops.append(Op("captions", 0.0, dur, "Captions with the spoken word highlighted · most people watch muted",
+                              0.9, "auto", "captions", {}, {"words": len(words)}))
+            await emit("music", "skipped", 100, "Not built yet")
+
+            for i, op in enumerate(ops, 1):
+                s.add(EditOp(project_id=project_id, op_id=f"op{i}", agent=op.agent, kind=op.kind,
+                             start=round(op.start, 3), end=round(op.end, 3), params=op.params, why=op.why,
+                             confidence=op.confidence, mode=op.mode, signals=op.signals))
+            p.report = {**ai_report, "summary": summary, "notes": notes,
+                        "quality": quality.quality_report(meta, audio_m, brightness)}
+            await s.commit()
+            s.expire(p, ["ops"])
+            p = await repo.get_project(s, project_id)
+            assert p is not None
+
+            # 6 · Draft 1
+            await emit("draft", "working", 50, f"{len(ops)} edits · rendering Draft 1")
+            await render_project(s, p, settings, "draft")
+            if (p.renders or {}).get("draft", {}).get("state") == "failed":
+                raise RuntimeError(p.renders["draft"].get("error", "render failed"))
+            p.status = "ready"
+            await s.commit()
+            await emit("draft", "done", 100, f"Draft 1 ready · {p.renders['draft']['duration']:.0f} s")
+        except Exception as e:
+            log.exception("pipeline failed for %s", project_id)
+            await s.rollback()
+            p.status = "failed"
+            await s.commit()
+            await emit("orchestrator", "failed", 100, str(e)[:300])
+
+
+async def render_project(s: AsyncSession, p: Project, settings: Settings, which: str) -> None:
+    """Render the current ops (with the user's decisions) to draft.mp4 or export.mp4. State lives in p.renders."""
+    src, out, max_h, crf = RENDERS[which]
+    d = project_dir(settings, p.id)
+    lock = _locks.setdefault(p.id, asyncio.Lock())
+    async with lock:
+        prev = (p.renders or {}).get(which, {})
+        version = int(prev.get("version", 0)) + 1
+        p.renders = {**(p.renders or {}), which: {**prev, "state": "rendering"}}
+        await s.commit()
+        try:
+            assert p.meta is not None and p.duration is not None
+            tl = timeline.build(p.ops, p.duration, OVERLAY_KINDS)
+            audio = d / ("clean.wav" if tl.voice and (d / "clean.wav").is_file() else "audio48k.wav")
+            measured = next((o.signals.get("audio", {}) for o in p.ops if o.kind == "voice"), {})
+            if measured.get("lufs", 0) < -60:  # muted mic: treat as no sound
+                audio = d / "missing"
+            fps = p.meta.get("fps") if p.meta.get("fps") not in (None, "0/0") else "25"
+            dur = await render.render(tl, load_words(d), d / src, audio if audio.is_file() else None, d / out,
+                                      p.meta["width"], p.meta["height"], fps, settings.fonts_dir, max_h, crf)
+            state = {"state": "ready", "version": version, "duration": round(dur, 2), "file": out}
+            if which == "draft":
+                report = dict(p.report or {})
+                report["length"] = {"raw": round(p.duration, 2), "draft": round(dur, 2), "saved": round(p.duration - dur, 2)}
+                p.report = report
+        except Exception as e:  # keep the previous file and tell the user
+            log.exception("render %s failed for %s", which, p.id)
+            state = {**prev, "state": "failed", "error": str(e)[:300]}
+        p.renders = {**(p.renders or {}), which: state}
+        await s.commit()
+
+
+async def rerender(project_id: str, sm: async_sessionmaker[AsyncSession], settings: Settings, which: str) -> None:
+    async with sm() as s:
+        p = await repo.get_project(s, project_id)
+        if p is not None:
+            await render_project(s, p, settings, which)

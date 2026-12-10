@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DATABASE_URL: postgresql+asyncpg://chipr:chipr@127.0.0.1:54329/chipr
+
+jobs:
+  backend:
+    name: Backend · lint, migrations, unit + API tests
+    runs-on: ubuntu-24.04
+    services:
+      db:
+        image: postgres:16
+        env: { POSTGRES_USER: chipr, POSTGRES_PASSWORD: chipr, POSTGRES_DB: chipr }
+        ports: ["54329:5432"]
+        options: --health-cmd "pg_isready -U chipr" --health-interval 2s --health-timeout 5s --health-retries 20
+    defaults:
+      run: { working-directory: backend }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - uses: astral-sh/setup-uv@v6
+        with: { python-version: "3.12", enable-cache: true }
+      - run: uv sync --locked
+      - run: uv run ruff check app tests scripts
+      - run: uv run alembic upgrade head
+      - run: uv run alembic check   # models and migrations agree
+      - run: uv run pytest -q --cov --cov-report=term-missing
+
+  frontend:
+    name: Frontend · types, unit tests, build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 18, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  e2e:
+    name: End-to-end · real browser, real backend
+    needs: [backend, frontend]
+    runs-on: ubuntu-24.04
+    services:
+      db:
+        image: postgres:16
+        env: { POSTGRES_USER: chipr, POSTGRES_PASSWORD: chipr, POSTGRES_DB: chipr }
+        ports: ["54329:5432"]
+        options: --health-cmd "pg_isready -U chipr" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - uses: astral-sh/setup-uv@v6
+        with: { python-version: "3.12", enable-cache: true }
+      - run: uv sync --locked && uv run alembic upgrade head
+        working-directory: backend
+      - uses: actions/setup-node@v4
+        with: { node-version: 18, cache: npm }
+      - run: npm ci && npx playwright install --with-deps chromium
+      - run: npx playwright test
+        env: { LLM_BACKEND: "" }   # no AI in CI: rule cuts, sound, render, review, export
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: playwright-report, path: "e2e/.report\ne2e/.results" }

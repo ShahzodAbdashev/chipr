@@ -1,0 +1,38 @@
+[project]
+name = "chipr-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "python-multipart>=0.0.12",
+  "pydantic-settings>=2.6",
+  "sqlalchemy[asyncio]>=2.0.36",
+  "asyncpg>=0.30",
+  "alembic>=1.14",
+  "httpx>=0.28",
+  "anthropic>=2.18.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.3", "pytest-asyncio>=0.24", "pytest-cov>=7.1.0", "ruff>=0.8"]
+# scripts/seed_from_video.py only (local Whisper, ~300 MB): uv sync --group seed
+seed = ["faster-whisper>=1.2.1"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["."]
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+markers = ["eval: calls the real LLM on the seed lesson (slow, opt-in: pytest -m eval)"]
+addopts = "-m 'not eval'"
+
+[tool.coverage.run]
+source = ["app"]
+concurrency = ["greenlet", "thread"]
+
+[tool.coverage.report]
+skip_empty = true
+
+[tool.ruff]
+line-length = 110

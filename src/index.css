@@ -1,0 +1,86 @@
+/* Mohirdev design system tokens (from design/ds/mohirdev/colors_and_type.css) */
+@font-face { font-family: "Manrope"; font-weight: 400; src: url("./assets/fonts/Manrope-Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Manrope"; font-weight: 500; src: url("./assets/fonts/Manrope-Medium.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Manrope"; font-weight: 600; src: url("./assets/fonts/Manrope-SemiBold.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Manrope"; font-weight: 700; src: url("./assets/fonts/Manrope-Bold.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Manrope"; font-weight: 800; src: url("./assets/fonts/Manrope-ExtraBold.ttf") format("truetype"); font-display: swap; }
+
+:root {
+  --color-bg: #000000;
+  --color-bg-elevated: #0A0A0B;
+  --color-fg: #FFFFFF;
+  --color-fg-muted: rgba(255,255,255,0.70);
+  --color-fg-subtle: rgba(255,255,255,0.55);
+  --color-fg-disabled: rgba(255,255,255,0.35);
+  --color-surface: rgba(255,255,255,0.05);
+  --color-surface-2: rgba(255,255,255,0.08);
+  --color-surface-3: rgba(255,255,255,0.12);
+  --color-border: rgba(255,255,255,0.10);
+  --color-border-strong: rgba(255,255,255,0.18);
+  --color-accent: #3F9CFB;
+  --color-accent-hover: #2B8AE8;
+  --color-accent-soft: rgba(63,156,251,0.16);
+  --color-accent-tint: rgba(63,156,251,0.08);
+  --color-accent-border: rgba(63,156,251,0.55);
+  --color-accent-light: #8DD3F7;
+  --color-danger: #EF4444;
+  --color-success: #22C55E;
+  --color-warning: #F59E0B;
+  --gradient-aurora-1: radial-gradient(ellipse 60% 70% at 30% 20%, #B3CAFC 0%, transparent 60%), radial-gradient(ellipse 70% 60% at 75% 40%, #6BA1FF 0%, transparent 65%), radial-gradient(ellipse 90% 80% at 50% 100%, #0065E0 0%, transparent 70%), #001a4a;
+  --gradient-aurora-2: radial-gradient(ellipse 50% 60% at 80% 20%, #B3CAFC 0%, transparent 65%), radial-gradient(ellipse 80% 70% at 25% 60%, #6BA1FF 0%, transparent 70%), radial-gradient(ellipse 100% 80% at 50% 110%, #0065E0 0%, transparent 75%), #00133a;
+  --gradient-raw: radial-gradient(ellipse 80% 70% at 30% 60%, #3a4a66 0%, transparent 70%), #10141c;
+  --shadow-card: 0 1px 0 rgba(255,255,255,0.04) inset, 0 8px 24px rgba(0,0,0,0.5);
+  --shadow-accent: 0 8px 32px rgba(63,156,251,0.35);
+  --shadow-focus: 0 0 0 3px rgba(63,156,251,0.35);
+  --font-sans: "Manrope", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root { margin: 0; min-height: 100%; }
+body {
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--color-accent); }
+a:hover { color: var(--color-accent-light); }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.mono { font-family: var(--font-mono); }
+.eyebrow { font-weight: 500; font-size: 12px; line-height: 16px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-fg-subtle); }
+
+/* Shared primitives */
+.btn { height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--color-border-strong); background: var(--color-surface); color: var(--color-fg); font-weight: 600; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; white-space: nowrap; transition: background var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast); }
+.btn:hover { background: var(--color-surface-2); }
+.btn:active { transform: translateY(1px); }
+.btn--primary { background: var(--color-accent); border-color: var(--color-accent); color: #000; font-weight: 700; }
+.btn--primary:hover { background: var(--color-accent-hover); border-color: var(--color-accent-hover); }
+.btn--glow { box-shadow: var(--shadow-accent); }
+.btn--accent { background: var(--color-accent-tint); border-color: var(--color-accent-border); color: var(--color-accent-light); font-weight: 700; }
+.btn--accent:hover { background: var(--color-accent-soft); }
+.btn--ghost { background: transparent; border-color: var(--color-border); color: var(--color-fg-muted); }
+.btn--ghost:hover { background: var(--color-surface); color: var(--color-fg); }
+.btn--sm { height: 32px; padding: 0 12px; font-size: 12px; border-radius: 8px; }
+.btn--lg { height: 48px; padding: 0 24px; font-size: 15px; border-radius: 12px; }
+.btn--icon { width: 40px; padding: 0; }
+.btn--icon.btn--sm { width: 32px; }
+
+.logo { width: 32px; height: 32px; border-radius: 10px; background: var(--color-accent); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.logo--sm { width: 28px; height: 28px; border-radius: 8px; }
+
+.card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 16px; }
+.tag { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+.input { height: 48px; padding: 0 16px; border-radius: 12px; border: 1px solid var(--color-border-strong); background: #000; color: #fff; font-size: 15px; outline: none; min-width: 0; }
+.input:focus { border-color: var(--color-accent-border); }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+button:disabled, .btn:disabled { opacity: 0.4; cursor: not-allowed; }

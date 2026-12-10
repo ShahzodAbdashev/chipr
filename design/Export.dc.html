@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Export</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./ds/mohirdev/colors_and_type.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#000}
+a{color:#3F9CFB}a:hover{color:#8DD3F7}
+</style>
+</helmet>
+<div style="min-height: 900px; background: #000000; color: #FFFFFF; font-family: Gilroy, Manrope, system-ui, sans-serif; display: flex; flex-direction: column; position: relative; overflow: hidden">
+  <div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 420px; background: radial-gradient(ellipse 70% 60% at 50% 100%, rgba(63,156,251,0.30), transparent 70%); pointer-events: none"></div>
+  <header style="height: 64px; padding: 0 32px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid rgba(255,255,255,0.10); position: relative">
+    <a href="Draft.dc.html" style="display: inline-flex; align-items: center; gap: 8px; color: rgba(255,255,255,0.70); text-decoration: none; font-size: 14px; font-weight: 600">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>Back to draft
+    </a>
+    <span style="font-size: 14px; color: rgba(255,255,255,0.55)">Lesson 04 · REST API in Go</span>
+  </header>
+
+  <main style="flex: 1; position: relative; padding: 40px 32px; display: flex; flex-wrap: wrap; gap: 32px; max-width: 1240px; width: 100%; box-sizing: border-box; margin: 0 auto; align-items: flex-start">
+    <section style="flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+      <h1 style="margin: 0; font-weight: 800; font-size: 48px; line-height: 52px; letter-spacing: -0.03em">Export video</h1>
+      <div style="height: 380px; border-radius: 16px; background: #0A0A0B; border: 1px solid rgba(255,255,255,0.10); display: flex; align-items: center; justify-content: center">
+        <div style="{{previewStyle}}">
+          <div aria-hidden="true" style="position: absolute; inset: 0; background: radial-gradient(ellipse 60% 70% at 30% 20%, #B3CAFC 0%, transparent 60%), radial-gradient(ellipse 70% 60% at 75% 40%, #6BA1FF 0%, transparent 65%), radial-gradient(ellipse 90% 80% at 50% 100%, #0065E0 0%, transparent 70%), #001a4a"></div>
+          <span style="position: absolute; left: 50%; top: 18%; transform: translateX(-50%); padding: 4px 10px; border-radius: 8px; background: #fff; color: #000; font-weight: 800; font-size: 16px; white-space: nowrap">REST API</span>
+        </div>
+      </div>
+      <p style="margin: 0; font-size: 13px; line-height: 20px; color: rgba(255,255,255,0.55)">{{ratioNote}}</p>
+    </section>
+
+    <section style="flex: 1 1 460px; min-width: 0; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); border-radius: 16px; padding: 24px; display: flex; flex-direction: column; gap: 20px; box-shadow: 0 1px 0 rgba(255,255,255,0.04) inset, 0 8px 24px rgba(0,0,0,0.5)">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span style="font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #8DD3F7">AI suggests</span>
+        <span style="font-size: 24px; line-height: 32px; font-weight: 800; letter-spacing: -0.01em">{{pickTitle}}</span>
+        <span style="font-size: 14px; line-height: 21px; color: rgba(255,255,255,0.70)">{{pickWhy}}</span>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+        <sc-for list="{{targets}}" as="t" hint-placeholder-count="2">
+          <button onClick="{{t.pick}}" style="{{t.style}}">
+            <span style="font-size: 15px; font-weight: 700">{{t.name}}</span>
+            <span style="font-size: 12px; line-height: 17px; color: rgba(255,255,255,0.55)">{{t.meta}}</span>
+          </button>
+        </sc-for>
+      </div>
+
+      <button onClick="{{toggleCustom}}" aria-expanded="{{showCustom}}" style="align-self: flex-start; padding: 0; border: 0; background: none; color: rgba(255,255,255,0.70); font: inherit; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; cursor: pointer">{{customLabel}}</button>
+
+      <sc-if value="{{showCustom}}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <label for="fname" style="font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.70)">File name</label>
+        <input id="fname" value="lesson-04-rest-api" style="height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18); background: #000; color: #fff; font: inherit; font-size: 14px; outline: none">
+      </div>
+
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <span style="font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.70)">{{g.title}}</span>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px">
+            <sc-for list="{{g.opts}}" as="o" hint-placeholder-count="3">
+              <button onClick="{{o.pick}}" style="{{o.style}}">{{o.label}}</button>
+            </sc-for>
+          </div>
+        </div>
+      </sc-for>
+
+      <div style="display: flex; flex-direction: column; gap: 10px; padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.10)">
+        <span style="font-size: 13px; font-weight: 600; color: rgba(255,255,255,0.70); padding-top: 12px">Also export</span>
+        <sc-for list="{{extras}}" as="x" hint-placeholder-count="4">
+          <label style="display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer">
+            <input type="checkbox" checked="{{x.on}}" onChange="{{x.toggle}}" style="width: 18px; height: 18px; accent-color: #3F9CFB; margin: 0">
+            <span>{{x.label}}</span>
+          </label>
+        </sc-for>
+      </div>
+
+      </sc-if>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.10)">
+        <span style="font-size: 13px; color: rgba(255,255,255,0.55)">{{summary}}</span>
+        <div style="display: flex; gap: 8px">
+          <button style="height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.18); background: transparent; color: #fff; font: inherit; font-weight: 600; font-size: 14px">Send to app</button>
+          <button style="height: 44px; padding: 0 20px; border-radius: 12px; border: 0; background: #3F9CFB; color: #000; font: inherit; font-weight: 700; font-size: 14px; box-shadow: 0 8px 32px rgba(63,156,251,0.35)">{{exportLabel}}</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { target: 'yt', custom: false, format: 'MP4 · H.264', res: '1080p', ratio: '16:9', captions: 'Burn in', extras: { srt: true, txt: false, thumb: true, proj: false } };
+  }
+  renderVals() {
+    const s = this.state;
+    const pill = (on) => 'height: 36px; padding: 0 14px; border-radius: 10px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; ' +
+      (on ? 'background: rgba(63,156,251,0.16); border: 1px solid rgba(63,156,251,0.55); color: #8DD3F7' : 'background: transparent; border: 1px solid rgba(255,255,255,0.10); color: rgba(255,255,255,0.70)');
+    const group = (title, key, opts) => ({
+      title, opts: opts.map((label) => ({ label, style: pill(s[key] === label), pick: () => this.setState({ [key]: label }) }))
+    });
+    const groups = [
+      group('Format', 'format', ['MP4 · H.264', 'MOV · ProRes', 'WEBM', 'GIF']),
+      group('Resolution', 'res', ['720p', '1080p', '4K']),
+      group('Aspect ratio', 'ratio', ['16:9', '9:16', '1:1']),
+      group('Captions', 'captions', ['Burn in', 'Separate file', 'None'])
+    ];
+    const names = { srt: 'Captions file · .srt', txt: 'Transcript · .txt', thumb: 'Thumbnail from best frame', proj: 'Project file for later edits' };
+    const extras = Object.keys(names).map((k) => ({
+      label: names[k], on: !!s.extras[k],
+      toggle: () => this.setState({ extras: { ...s.extras, [k]: !s.extras[k] } })
+    }));
+    const dims = { '16:9': 'width: 92%; aspect-ratio: 16 / 9', '9:16': 'height: 88%; aspect-ratio: 9 / 16', '1:1': 'height: 88%; aspect-ratio: 1 / 1' };
+    const card = (on) => 'padding: 14px; border-radius: 12px; text-align: left; font: inherit; color: #fff; cursor: pointer; display: flex; flex-direction: column; gap: 4px; ' +
+      (on ? 'background: rgba(63,156,251,0.16); border: 1px solid rgba(63,156,251,0.55)' : 'background: #000; border: 1px solid rgba(255,255,255,0.10)');
+    const pickT = (id) => this.setState(id === 'yt' ? { target: id, ratio: '16:9', captions: 'Separate file' } : { target: id, ratio: '9:16', captions: 'Burn in' });
+    const targets = [
+      ['yt', 'YouTube', '16:9 · 1080p · captions as a file'],
+      ['reels', 'Reels / Shorts', '9:16 · 1080p · captions burned in · under 60 s highlights']
+    ].map(([id, name, meta]) => ({ name, meta, style: card(s.target === id), pick: () => pickT(id) }));
+    const yt = s.target === 'yt';
+    return {
+      targets,
+      pickTitle: 'YouTube · 16:9 · 1080p',
+      pickWhy: 'A 4-minute talking lesson with screen recording reads best wide. Want both? Pick Reels too after this one.',
+      showCustom: s.custom,
+      customLabel: s.custom ? 'Hide custom settings' : 'Custom settings · format, size, extras',
+      toggleCustom: () => this.setState({ custom: !s.custom }),
+      exportLabel: yt ? 'Export for YouTube' : 'Export for Reels',
+      groups, extras,
+      previewStyle: 'position: relative; overflow: hidden; border-radius: 8px; ' + dims[s.ratio],
+      ratioNote: s.ratio === '16:9' ? 'Original framing' : 'AI reframes each shot to keep the speaker and code in view',
+      summary: s.format + ' · ' + s.res + ' · ' + s.ratio + ' · 03:58'
+    };
+  }
+}
+</script>
+</body>
+</html>

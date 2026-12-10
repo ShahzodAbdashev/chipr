@@ -1,0 +1,131 @@
+// Backend client. Base URL from VITE_API_URL, default local FastAPI.
+import type { Edit } from './store'
+
+export const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
+
+type P = Record<string, string | number | string[] | undefined>
+export interface ApiOp {
+  op_id: string; agent: string; kind: string; start: number; end: number
+  why: string; params: P; confidence: number; mode: 'auto' | 'proposed'; decision: 'keep' | 'undo' | null
+}
+export interface RenderState { state: 'queued' | 'rendering' | 'ready' | 'failed'; version?: number; duration?: number; error?: string }
+export interface Report {
+  summary?: string; topic?: string; title?: string; description?: string
+  chapters?: { at: number; title: string }[]
+  format?: { main: string; why: string; clips: { start: number; end: number; why: string }[] }
+  suggestions?: { at: number | null; text: string }[]
+  notes?: { t: number; type: string; text: string }[]
+  quality?: { overall: number; audio?: { score: number; issues: string[] }; video: { score: number; issues: string[] } }
+  length?: { raw: number; draft: number; saved: number }
+}
+export interface ApiProject {
+  id: string; filename: string; status: string; duration: number | null
+  meta: { width: number; height: number } | null; ops: ApiOp[]
+  report: Report | null; renders: { draft?: RenderState; export?: RenderState } | null
+}
+export interface StepEvent { step: string; status: 'working' | 'done' | 'skipped' | 'failed'; pct: number; message: string }
+
+// XHR instead of fetch: fetch has no upload progress.
+export function uploadVideo(file: File, onPct: (pct: number) => void): Promise<ApiProject> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${API}/api/projects`)
+    xhr.upload.onprogress = (e) => e.lengthComputable && onPct(Math.round((e.loaded / e.total) * 100))
+    xhr.onload = () => {
+      if (xhr.status === 201) resolve(JSON.parse(xhr.responseText))
+      else reject(new Error(safeDetail(xhr.responseText) ?? `Upload failed (${xhr.status})`))
+    }
+    xhr.onerror = () => reject(new Error('Cannot reach the server'))
+    const body = new FormData()
+    body.append('file', file)
+    xhr.send(body)
+  })
+}
+
+function safeDetail(text: string): string | undefined {
+  try { return JSON.parse(text).detail } catch { return undefined }
+}
+
+export async function getProject(id: string): Promise<ApiProject> {
+  const r = await fetch(`${API}/api/projects/${id}`)
+  if (!r.ok) throw new Error(`Project not found (${r.status})`)
+  return r.json()
+}
+
+export async function decideOp(id: string, opId: string, decision: 'keep' | 'undo' | null): Promise<void> {
+  await fetch(`${API}/api/projects/${id}/ops/${opId}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision }),
+  })
+}
+
+export async function startRender(id: string, which: 'draft' | 'export'): Promise<void> {
+  const r = await fetch(`${API}/api/projects/${id}/render/${which}`, { method: 'POST' })
+  if (!r.ok) throw new Error(safeDetail(await r.text()) ?? `Render failed (${r.status})`)
+}
+
+// Poll until the render is no longer queued/rendering. Returns the finished project.
+export async function waitRender(id: string, which: 'draft' | 'export', ms = 1500): Promise<ApiProject> {
+  for (;;) {
+    await new Promise((r) => setTimeout(r, ms))
+    const p = await getProject(id)
+    const st = p.renders?.[which]?.state
+    if (st === 'ready' || st === 'failed') return p
+  }
+}
+
+export const media = (id: string, name: string, v?: number) => `${API}/api/projects/${id}/media/${name}${v ? `?v=${v}` : ''}`
+
+export const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+
+const list = (v: P[string]) => (Array.isArray(v) ? v.join(' · ') : '')
+const LABEL: Record<string, (o: ApiOp) => string> = {
+  cut: (o) => o.why,
+  voice: () => 'Cleaned and leveled your voice',
+  captions: () => 'Captions, spoken word highlighted',
+  speed: (o) => `Speed up ${o.params.rate ?? 1.25}x`,
+  reframe: (o) => `Fix framing · zoom ${o.params.zoom ?? 1}x`,
+  title: (o) => `Pop title · ${o.params.text ?? ''}`,
+  term: (o) => `Term card · ${o.params.term ?? ''}`,
+  steps: (o) => `Steps · ${o.params.heading ?? ''}: ${list(o.params.items)}`,
+  compare: (o) => `Compare · ${o.params.a ?? ''} vs ${o.params.b ?? ''}`,
+  number: (o) => `Big number · ${o.params.value ?? ''} ${o.params.label ?? ''}`,
+  flow: (o) => `Flow · ${Array.isArray(o.params.nodes) ? o.params.nodes.join(' → ') : ''}`,
+  note: (o) => `Note card · ${o.params.text ?? ''}`,
+  recap: (o) => `Recap · ${list(o.params.points)}`,
+  emphasis: (o) => `Emphasis zoom · ${list(o.params.words)}`,
+}
+const KIND: Record<string, Edit['kind']> = { voice: 'Sound', captions: 'Captions', cut: 'Cut', speed: 'Cut', reframe: 'Cut' }
+const WHOLE = new Set(['voice', 'captions'])
+
+// API op -> card shown on the review screen
+export function toEdit(op: ApiOp): Edit {
+  const sure = `${Math.round(op.confidence * 100)}% sure`
+  return {
+    id: op.op_id,
+    kind: KIND[op.kind] ?? 'Animation',
+    at: WHOLE.has(op.kind) ? 'Whole video' : `${mmss(op.start)}–${mmss(op.end)}`,
+    title: LABEL[op.kind]?.(op) ?? op.why,
+    applied: op.mode === 'auto',
+    why: `${op.kind === 'cut' ? '' : op.why + ' · '}${op.mode === 'auto' ? `Applied automatically · ${sure}` : `Suggested · ${sure}, keep it to apply`}`,
+  }
+}
+
+// Load a finished project into the store shape the screens use.
+export function projectPatch(p: ApiProject) {
+  const dur = p.duration ?? 0
+  const draft = p.renders?.draft
+  return {
+    projectId: p.id,
+    fileName: p.filename,
+    title: p.report?.title || p.filename.replace(/\.[^.]+$/, ''),
+    rawDuration: mmss(dur),
+    draftDuration: mmss(draft?.duration ?? dur),
+    edits: p.ops.map(toEdit),
+    decisions: Object.fromEntries(p.ops.map((o) => [o.op_id, o.decision ?? undefined])),
+    originalUrl: media(p.id, 'proxy.mp4'),
+    previewUrl: draft?.version ? media(p.id, 'draft.mp4', draft.version) : media(p.id, 'proxy.mp4'),
+    report: p.report ?? undefined,
+    draft,
+    version: 'd1',
+  }
+}
