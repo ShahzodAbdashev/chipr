@@ -32,6 +32,7 @@ export interface Project {
   originalUrl?: string // light copy of the upload, for "Before"
   report?: Report
   draft?: RenderState
+  size?: { width: number; height: number } // source video, from the backend
 }
 
 interface Store {

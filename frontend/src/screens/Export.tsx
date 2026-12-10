@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useStore } from '../store'
-import { media, startRender, waitRender } from '../api'
+import { exportSize, fileStem, media, startRender, waitRender } from '../api'
 import { Icon } from '../ui'
 import './Export.css'
 
@@ -13,9 +13,10 @@ const GROUPS = {
 } as const
 const TITLES = { format: 'Format', res: 'Resolution', ratio: 'Aspect ratio', captions: 'Captions' }
 const EXTRAS = { srt: 'Captions file · .srt', txt: 'Transcript · .txt', thumb: 'Thumbnail from best frame', proj: 'Project file for later edits' }
+// what the file really is: whole video, captions burned in (+ .srt), never upscaled (#14)
 const TARGETS = [
-  ['yt', 'YouTube', '16:9 · 1080p · captions as a file'],
-  ['reels', 'Reels / Shorts', '9:16 · 1080p · captions burned in · under 60 s highlights'],
+  ['yt', 'YouTube', (size: string) => `Original framing · ${size} · captions burned in + .srt`],
+  ['reels', 'Reels / Shorts', (size: string) => `9:16 · ${size} · whole video, cropped around your face · captions burned in`],
 ] as const
 const FRAME = { '16:9': 'wide', '9:16': 'tall', '1:1': 'square' }
 
@@ -36,11 +37,14 @@ function Pills({ k, value, onPick }: { k: Key; value: string; onPick: (v: string
 
 export default function Export() {
   const { project } = useStore()
+  const fmt = project.report?.format
+  // Draft's "Make Reels version" opens this with ?target=reels; otherwise the AI's suggestion
+  const tall = (useSearchParams()[0].get('target') ?? fmt?.main) === 'reels'
   const [s, setS] = useState({
-    target: 'yt' as 'yt' | 'reels', custom: false,
-    format: 'MP4 · H.264', res: '1080p', ratio: '16:9' as keyof typeof FRAME, captions: 'Burn in',
+    target: (tall ? 'reels' : 'yt') as 'yt' | 'reels', custom: false,
+    format: 'MP4 · H.264', res: '1080p', ratio: (tall ? '9:16' : '16:9') as keyof typeof FRAME, captions: 'Burn in',
     extras: { srt: true, txt: false, thumb: true, proj: false } as Record<string, boolean>,
-    fname: project.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+    fname: fileStem(project.title, project.fileName),
   })
   const patch = (p: Partial<typeof s>) => setS((x) => ({ ...x, ...p }))
   const pickTarget = (target: 'yt' | 'reels') =>
@@ -81,8 +85,11 @@ export default function Export() {
     }), 60)
   }
   const exporting = pct >= 0 && pct < 100
-  const fmt = project.report?.format
-  const ext = s.format.split(' ')[0].toLowerCase()
+  const ext = id ? 'mp4' : s.format.split(' ')[0].toLowerCase()
+  const sizeOf = (t: boolean) => (project.size ? exportSize(project.size, t).join('×') : t ? 'up to 1080×1920' : 'up to 1080p')
+  // a real project makes one kind of file: these are the only true numbers to show
+  const spec = id ? `MP4 · ${sizeOf(s.ratio === '9:16')} · captions burned in` : `${s.format} · ${s.res} · ${s.ratio}`
+  const fname = s.fname.trim() || fileStem(project.title, project.fileName)
 
   return (
     <div className="ex-root">
@@ -98,30 +105,30 @@ export default function Export() {
           <div className="ex-preview">
             <div className={'ex-frame ex-frame--' + FRAME[s.ratio]}>
               <div className="ex-aurora" aria-hidden="true" />
-              <span className="ex-badge">REST API</span>
+              {!id && <span className="ex-badge">REST API</span>}
             </div>
           </div>
-          <p className="ex-note">{s.ratio === '16:9' ? 'Original framing' : id && s.ratio === '1:1' ? '1:1 is not built yet' : id ? 'Each shot is cropped around your face; no face, the centre' : 'AI reframes each shot to keep the speaker and code in view'}</p>
+          <p className="ex-note">{s.ratio === '16:9' ? 'Original framing' : id ? 'Each shot is cropped around your face; no face, the centre' : 'AI reframes each shot to keep the speaker and code in view'}</p>
         </section>
 
         <section className="card ex-card">
           <div className="ex-suggest">
             <span className="ex-eyebrow">AI suggests</span>
-            <span className="ex-pick">{fmt?.main === 'reels' ? 'Reels / Shorts · 9:16' : fmt?.main === 'both' ? 'YouTube 16:9 + Reels clips' : 'YouTube · 16:9 · 1080p'}</span>
-            <span className="ex-why">{fmt?.why || 'A talking lesson with screen recording reads best wide. Want both? Pick Reels too after this one.'}</span>
+            <span className="ex-pick">{fmt?.main === 'reels' ? 'Reels / Shorts · 9:16' : fmt?.main === 'both' ? 'YouTube 16:9 + Reels clips' : fmt?.main || !id ? 'YouTube · 16:9' : 'No suggestion'}</span>
+            <span className="ex-why">{fmt?.why || (id ? 'The AI step did not run on this video, so there is no format advice. Pick a target below.' : 'A talking lesson with screen recording reads best wide. Want both? Pick Reels too after this one.')}</span>
           </div>
 
           <div className="ex-targets">
-            {TARGETS.map(([id, name, meta]) => (
-              <button key={id} className={'ex-target' + (s.target === id ? ' ex-target--on' : '')} onClick={() => pickTarget(id)}>
+            {TARGETS.map(([t, name, meta]) => (
+              <button key={t} aria-pressed={s.target === t} className={'ex-target' + (s.target === t ? ' ex-target--on' : '')} onClick={() => pickTarget(t)}>
                 <span className="ex-target-name">{name}</span>
-                <span className="ex-target-meta">{meta}</span>
+                <span className="ex-target-meta">{meta(sizeOf(t === 'reels'))}</span>
               </button>
             ))}
           </div>
 
           <button className="ex-toggle" aria-expanded={s.custom} onClick={() => patch({ custom: !s.custom })}>
-            {s.custom ? 'Hide custom settings' : 'Custom settings · format, size, extras'}
+            {s.custom ? 'Hide custom settings' : id ? 'Custom settings · file name, captions file' : 'Custom settings · format, size, extras'}
           </button>
 
           {s.custom && (
@@ -130,12 +137,13 @@ export default function Export() {
                 <label htmlFor="fname" className="ex-label">File name</label>
                 <input id="fname" className="ex-input" value={s.fname} onChange={(e) => patch({ fname: e.target.value })} />
               </div>
-              {(Object.keys(GROUPS) as Key[]).map((k) => (
+              {/* demo only: a real project always gets MP4, its own size, burned-in captions (#25) */}
+              {!id && (Object.keys(GROUPS) as Key[]).map((k) => (
                 <Pills key={k} k={k} value={s[k]} onPick={(v) => patch({ [k]: v } as Partial<typeof s>)} />
               ))}
               <div className="ex-extras">
                 <span className="ex-label ex-extras-title">Also export</span>
-                {Object.entries(EXTRAS).map(([k, label]) => (
+                {Object.entries(EXTRAS).filter(([k]) => !id || k === 'srt').map(([k, label]) => (
                   <label key={k} className="ex-check">
                     <input type="checkbox" checked={!!s.extras[k]} onChange={() => patch({ extras: { ...s.extras, [k]: !s.extras[k] } })} />
                     <span>{label}</span>
@@ -148,19 +156,19 @@ export default function Export() {
           <div className="ex-footer">
             {pct === 100 ? (
               <>
-                <span className="ex-done"><Icon.Check />Exported {s.fname}.{ext} · {s.res} · {s.ratio}</span>
+                <span className="ex-done"><Icon.Check />{id ? 'Exported' : 'Demo · no file made for'} {fname}.{ext} · {spec}</span>
                 <div className="ex-actions">
-                  <a href={id ? media(id, `${which}.mp4`, version) : '#'} download={`${s.fname}.mp4`} className="btn btn--ghost ex-btn"><Icon.Download />Download</a>
-                  {id && s.extras.srt && <a href={media(id, `${which}.srt`, version)} download={`${s.fname}.srt`} className="btn btn--ghost ex-btn">Captions .srt</a>}
+                  {id && <a href={media(id, `${which}.mp4`, version, fname)} download={`${fname}.mp4`} className="btn btn--ghost ex-btn"><Icon.Download />Download</a>}
+                  {id && s.extras.srt && <a href={media(id, `${which}.srt`, version, fname)} download={`${fname}.srt`} className="btn btn--ghost ex-btn">Captions .srt</a>}
                   <button className="ex-again" onClick={() => setPct(-1)}>Export another</button>
                 </div>
               </>
             ) : (
               <>
-                <span className="ex-summary">{error ? `Export failed · ${error}` : `${s.format} · ${s.res} · ${s.ratio} · ${project.draftDuration}`}</span>
+                <span className="ex-summary">{error ? `Export failed · ${error}` : `${spec} · ${project.draftDuration}`}</span>
                 <div className="ex-actions">
-                  <button className="btn btn--ghost ex-btn ex-btn--send">Send to app</button>
-                  <button className="btn btn--primary btn--glow ex-btn" disabled={exporting || (!!id && s.ratio === '1:1')} onClick={startExport}>
+                  {!id && <button className="btn btn--ghost ex-btn ex-btn--send" disabled title="Not built yet">Send to app</button>}
+                  <button className="btn btn--primary btn--glow ex-btn" disabled={exporting} onClick={startExport}>
                     {exporting ? `Exporting… ${pct}%` : s.target === 'yt' ? 'Export for YouTube' : 'Export for Reels'}
                   </button>
                 </div>
