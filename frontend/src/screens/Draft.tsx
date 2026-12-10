@@ -43,6 +43,7 @@ function ReportPanel({ r }: { r?: Report }) {
   const q = r.quality
   return (
     <div className="dr-report">
+      {!!r.degraded?.length && <p role="alert" className="error">Failed: {r.degraded.join(', ')}. This draft has only the basic cuts. Upload again later for the full edit.</p>}
       {q && <section><span className="dr-label">Quality · {q.overall}/100</span>
         {q.audio && <p className="dr-hint">Sound {q.audio.score}/100 · {q.audio.issues.join(', ') || 'clean'}</p>}
         <p className="dr-hint">Picture {q.video.score}/100 · {q.video.issues.join(', ') || 'fine'}</p></section>}

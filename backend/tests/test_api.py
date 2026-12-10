@@ -126,7 +126,7 @@ async def test_ai_path_with_fake_scribe_and_claude(client, sample_video, monkeyp
     async def fake_ask(prompt, _settings):
         prompts.append(prompt)
         if "clean up a raw" in prompt:
-            return {"summary": "Short intro.", "verdicts": {"r1": "cut"},
+            return {"summary": "Short intro, repeat at words 2-3.", "verdicts": {"r1": "cut"},
                     "edits": [{"kind": "cut", "from": 2, "to": 2, "reason": "repeat", "why": "said twice", "confidence": 0.9}],
                     "notes": [{"at": 7, "type": "forgot", "text": "Promised to show the router, never did"}]}
         return {"topic": "REST API", "title": "REST API", "description": "d", "chapters": [],
@@ -157,6 +157,7 @@ async def test_ai_path_with_fake_scribe_and_claude(client, sample_video, monkeyp
     assert lines and "eee" not in " ".join(x["text"] for x in lines)  # filler is cut, not captioned
     assert "0:Salom" in prompts[0] and "2:bugun" not in prompts[1]  # enhance sees the cleaned transcript
     assert p["report"]["notes"][0]["type"] == "forgot" and p["report"]["topic"] == "REST API"
+    assert p["report"]["summary"] == "Short intro, repeat at 00:02–00:02." and p["report"]["degraded"] == []
     assert p["renders"]["draft"]["state"] == "ready"
 
     # keep the proposed title -> it is in the next render's subtitles
@@ -167,6 +168,28 @@ async def test_ai_path_with_fake_scribe_and_claude(client, sample_video, monkeyp
     await client.post(f"/api/projects/{pid}/render/export")
     p = (await client.get(f"/api/projects/{pid}")).json()
     assert p["renders"]["export"]["state"] == "ready"
+
+
+async def test_failed_ai_steps_are_listed_in_the_report(client, sample_video, monkeypatch):
+    """Claude down: the draft still renders from rule cuts, and the report says what is missing (#19)."""
+    from app.services import llm, scribe
+
+    async def fake_transcribe(*_):
+        return {"language": "uzb", "text": "", "words": [{"w": "Salom", "start": 2.0, "end": 2.4}], "events": []}
+
+    async def down(*_):
+        raise TimeoutError
+
+    monkeypatch.setattr(scribe, "transcribe", fake_transcribe)
+    monkeypatch.setattr(llm, "ask_json", down)
+    cfg = client.app.state.settings
+    monkeypatch.setattr(cfg, "elevenlabs_api_key", "fake")
+    monkeypatch.setattr(cfg, "llm_backend", "cli")
+    with sample_video.open("rb") as f:
+        pid = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()["id"]
+    p = (await client.get(f"/api/projects/{pid}")).json()
+    assert p["status"] == "ready" and p["renders"]["draft"]["state"] == "ready"
+    assert p["report"]["degraded"] == ["AI cleanup", "AI animations and report"]
 
 
 async def test_rejects_non_video(client):
