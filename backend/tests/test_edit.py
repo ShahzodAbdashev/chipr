@@ -1,4 +1,5 @@
 """Timeline, planner, templates and voice chain: the pure parts of the edit workflow."""
+import random
 from types import SimpleNamespace
 
 import pytest
@@ -163,3 +164,22 @@ def test_list_card_dims_left_half_in_16x9_whole_frame_in_9x16():
     tall = overlays._list(0, 4, 720, 1280, "Plan", ["a", "b"])
     assert len([e for e in wide if r"\p1" in e]) > 1
     assert [e for e in tall if r"\p1" in e] == overlays._dim(0, 4, 720, 1280)
+
+
+def test_build_property_ordered_no_overlap_length_is_duration_minus_cuts():
+    rng = random.Random(7)
+    for _ in range(300):
+        dur = rng.randint(10, 600) / 10
+        ops = []
+        for _ in range(rng.randint(0, 12)):
+            a = rng.randint(0, int(dur * 10)) / 10
+            b = min(dur, a + rng.randint(1, 100) / 10)
+            ops.append(op("cut", a, b, mode=rng.choice(["auto", "proposed"]), decision=rng.choice([None, "keep", "undo"])))
+        tl = timeline.build(ops, dur)
+        cut, t = 0.0, 0.0  # union of the active cuts
+        for a, b in sorted((o.start, o.end) for o in ops if timeline.active(o)):
+            cut += max(0.0, b - max(a, t))
+            t = max(t, b)
+        assert all(0 <= s.start < s.end <= dur for s in tl.segs)
+        assert all(x.end <= y.start for x, y in zip(tl.segs, tl.segs[1:], strict=False))
+        assert tl.duration == pytest.approx(dur - cut, abs=1e-6), (dur, ops)

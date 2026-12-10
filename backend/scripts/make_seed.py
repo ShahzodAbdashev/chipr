@@ -42,7 +42,8 @@ def duration(path: Path) -> float:
 def main(out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
-        t_dir, parts, words, t = Path(tmp), [], [], INTRO
+        t_dir, words, t = Path(tmp), [], INTRO
+        parts: list[Path] = []
 
         def silence(sec: float) -> None:
             p = t_dir / f"{len(parts):04d}.wav"

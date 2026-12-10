@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app.config import Settings
@@ -213,6 +214,66 @@ async def test_llm_api_cut_off_answer_is_a_clear_error(monkeypatch):
     with pytest.raises(llm.LLMError, match="max_tokens"):
         await llm.ask_json("hi", Settings(_env_file=None, llm_backend="api", anthropic_api_key="k"))
     assert seen["timeout"] == 180 and seen["max_retries"] == 1
+
+
+async def test_llm_cli_runs_claude_isolated_and_reads_its_json(monkeypatch):
+    # the real subprocess boundary: without these flags every call carried ~40k tokens of repo context
+    seen = {}
+
+    class FakeProc:
+        returncode = 0
+
+        async def communicate(self, data):
+            seen["stdin"] = data
+            return json.dumps({"result": 'Here: {"edits": []}'}).encode(), b""
+
+    async def fake_exec(*args, **kw):
+        seen["args"], seen["kw"] = args, kw
+        return FakeProc()
+
+    monkeypatch.setattr(llm.asyncio, "create_subprocess_exec", fake_exec)
+    ans = await llm.ask_json("prompt ʻ", Settings(_env_file=None, llm_backend="cli", llm_model_cli="opus"))
+    assert ans == {"edits": []} and seen["stdin"] == "prompt ʻ".encode()
+    args = list(seen["args"])
+    assert args[:2] == ["claude", "-p"] and args[args.index("--model") + 1] == "opus"
+    assert args[args.index("--tools") + 1] == "" and args[args.index("--setting-sources") + 1] == ""
+    repo_root = Path(__file__).resolve().parents[2]
+    assert not Path(seen["kw"]["cwd"]).resolve().is_relative_to(repo_root)  # no CLAUDE.md picked up
+
+    FakeProc.returncode = 1
+    with pytest.raises(llm.LLMError, match="claude cli failed"):
+        await llm.ask_json("p", Settings(_env_file=None, llm_backend="cli"))
+
+
+# trimmed real Scribe v2 answer shape: words with spacing and audio events between them
+SCRIBE_BODY = {"language_code": "uzb", "language_probability": 0.98, "text": "Salom (cough) bugun", "words": [
+    {"text": "Salom", "start": 0.12, "end": 0.48, "type": "word", "speaker_id": "speaker_0"},
+    {"text": " ", "start": 0.48, "end": 0.55, "type": "spacing", "speaker_id": "speaker_0"},
+    {"text": "(cough)", "start": 0.55, "end": 0.9, "type": "audio_event", "speaker_id": "speaker_0"},
+    {"text": "bugun", "start": 0.95, "end": 1.3, "type": "word", "speaker_id": "speaker_0"}]}
+
+
+async def test_scribe_transcribe_sends_the_audio_and_parses_the_answer(tmp_path, monkeypatch):
+    seen = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen["req"], seen["body"] = req, req.read()
+        return httpx.Response(200, json=SCRIBE_BODY) if req.headers["xi-api-key"] == "k" else httpx.Response(401)
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(scribe.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(b"RIFFfake")
+    t = await scribe.transcribe(audio, "k", "scribe_v2")
+    assert str(seen["req"].url) == scribe.URL and seen["req"].method == "POST"
+    for part in (b'name="model_id"\r\n\r\nscribe_v2', b'name="timestamps_granularity"\r\n\r\nword',
+                 b'name="tag_audio_events"\r\n\r\ntrue', b"RIFFfake"):
+        assert part in seen["body"]
+    assert t == {"language": "uzb", "text": "Salom (cough) bugun",
+                 "words": [{"w": "Salom", "start": 0.12, "end": 0.48}, {"w": "bugun", "start": 0.95, "end": 1.3}],
+                 "events": [{"w": "(cough)", "start": 0.55, "end": 0.9}]}
+    with pytest.raises(httpx.HTTPStatusError):
+        await scribe.transcribe(audio, "wrong", "scribe_v2")
 
 
 def test_seed_transcript_found_by_file_hash(tmp_path):

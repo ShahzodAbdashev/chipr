@@ -59,7 +59,7 @@ async def recover(sm: async_sessionmaker[AsyncSession]) -> None:
             stuck = {k: {**v, "state": "failed", "error": RENDER_RESTARTED}
                      for k, v in (p.renders or {}).items() if v.get("state") in ("queued", "rendering")}
             if stuck:
-                p.renders = {**p.renders, **stuck}
+                p.renders = {**(p.renders or {}), **stuck}
         await s.commit()
 
 
@@ -224,17 +224,19 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                         "quality": quality.quality_report(meta, audio_m, brightness)}
             await s.commit()
             s.expire(p, ["ops"])
-            p = await repo.get_project(s, project_id)
-            assert p is not None
+            fresh = await repo.get_project(s, project_id)
+            assert fresh is not None
+            p = fresh
 
             # 6 · Draft 1
             await emit("draft", "working", 50, f"{len(ops)} edits · rendering Draft 1")
             await render_project(s, p, settings, "draft")
-            if (p.renders or {}).get("draft", {}).get("state") == "failed":
+            draft = (p.renders or {}).get("draft", {})
+            if draft.get("state") == "failed":
                 raise RuntimeError("Draft 1 render failed")  # details were logged by render_project
             p.status = "ready"
             await s.commit()
-            await emit("draft", "done", 100, f"Draft 1 ready · {p.renders['draft']['duration']:.0f} s")
+            await emit("draft", "done", 100, f"Draft 1 ready · {draft['duration']:.0f} s")
         except Exception:  # details go to the log; the user gets a plain message without server paths
             log.exception("pipeline failed for %s", project_id)
             await s.rollback()
@@ -259,7 +261,7 @@ async def render_project(s: AsyncSession, p: Project, settings: Settings, which:
             fps = frame_rate(p.meta)
             tl = timeline.build(p.ops, p.duration, OVERLAY_KINDS, float(Fraction(fps)))
             audio = d / ("clean.wav" if tl.voice and (d / "clean.wav").is_file() else "audio48k.wav")
-            measured = next((o.signals.get("audio", {}) for o in p.ops if o.kind == "voice"), {})
+            measured: dict = next((o.signals.get("audio", {}) for o in p.ops if o.kind == "voice"), {})
             if measured.get("lufs", 0) < -60:  # muted mic: treat as no sound
                 audio = d / "missing"
             dur = await render.render(tl, load_words(d), d / src, audio if audio.is_file() else None, d / out,

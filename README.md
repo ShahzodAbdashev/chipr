@@ -65,10 +65,12 @@ AI in development runs through the Claude Code CLI (`LLM_BACKEND=cli`); producti
 | `cd backend && uv run pytest --cov` | same, with coverage | |
 | `cd backend && uv run pytest -m eval` | **AI eval**: the real LLM must find every planted problem in the seed lesson and cut nothing good | ~30 s, calls Claude |
 | `cd frontend && npm test` | frontend logic (API → screen data) | ~1 s |
-| `cd frontend && npx playwright test` | real Chromium clicks through upload → analyzing → draft → undo → update → report → export → download | ~15 s |
-| `cd frontend && npm run build`, `uv run ruff check app tests scripts` | types, lint | |
+| `cd frontend && npx playwright test` | real Chromium clicks through upload → analyzing → draft → undo → update → report → export → download, on its own servers and database | ~40 s |
+| `cd frontend && npm run build`, `cd backend && uv run ruff check app tests scripts && uv run mypy` | types, lint | |
+| `scripts/check.sh [--e2e]` | all of the above except the AI eval, in one command | ~2 min |
 
-CI (`.github/workflows/ci.yml`) runs all of them except the AI eval on every push and pull request.
+CI (`.github/workflows/ci.yml`) runs all of them except the AI eval on every push and pull request, plus a gitleaks
+secrets scan.
 
 ## Fonts
 

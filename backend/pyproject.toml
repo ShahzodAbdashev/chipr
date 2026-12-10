@@ -16,7 +16,13 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8.3", "pytest-asyncio>=0.24", "pytest-cov>=7.1.0", "ruff>=0.8"]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.8",
+]
 # scripts/seed_from_video.py only (local Whisper, ~300 MB): uv sync --group seed
 seed = ["faster-whisper>=1.2.1"]
 
@@ -37,3 +43,18 @@ skip_empty = true
 
 [tool.ruff]
 line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "ASYNC", "UP", "RUF100"]
+ignore = ["E501"]  # long lines are fine: line-length guides the formatter only
+per-file-ignores = { "tests/*" = ["ASYNC"] }  # blocking calls in async tests are fine
+
+[tool.mypy]
+files = ["app", "scripts"]  # tests: dynamic fakes and fixtures, checked by running them
+python_version = "3.12"
+check_untyped_defs = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["mediapipe.*", "faster_whisper.*", "asyncpg.*"]
+ignore_missing_imports = true

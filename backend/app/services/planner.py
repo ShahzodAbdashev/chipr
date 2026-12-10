@@ -70,7 +70,8 @@ TRANSCRIPT (already cut parts removed):
 
 def packed(words: list[dict], keep: set[int] | None = None, gap: float = 0.6, max_words: int = 18) -> str:
     """'[12.3s] 120:bugun 121:biz ...', one line per phrase. keep = word numbers to show (None: all)."""
-    out, cur = [], []
+    out: list[list[int]] = []
+    cur: list[int] = []
     for i, w in enumerate(words):
         if keep is not None and i not in keep:
             continue
@@ -136,7 +137,7 @@ def _idx(v, n: int) -> int | None:
 
 def apply_verdicts(answer: dict, ops: list[Op]) -> list[Op]:
     """Claude's opinion on rule cuts: confirm -> applied, 'keep' -> back to the user (or dropped if only proposed)."""
-    verdicts = answer.get("verdicts") if isinstance(answer.get("verdicts"), dict) else {}
+    verdicts = v if isinstance(v := answer.get("verdicts"), dict) else {}
     drop = set()
     for k, o in enumerate(reviewable(ops), 1):
         v = verdicts.get(f"r{k}")
@@ -165,7 +166,7 @@ def cleanup_ops(answer: dict, words: list[dict], duration: float) -> list[Op]:
         if i is None or j is None or j < i:
             continue
         conf = _conf(e)
-        kind, params = e["kind"], e.get("params") if isinstance(e.get("params"), dict) else {}
+        kind, params = e["kind"], p if isinstance(p := e.get("params"), dict) else {}
         if kind == "cut":
             a, b = word_span(words, i, j)
             params = {}
@@ -206,7 +207,7 @@ def enhance_ops(answer: dict, words: list[dict], duration: float) -> list[Op]:
             continue
         t = overlays.TEMPLATES[e["kind"]]
         i, j = _idx(e.get("from"), n), _idx(e.get("to"), n)
-        params = overlays.clean_params(e["kind"], e.get("params") if isinstance(e.get("params"), dict) else {})
+        params = overlays.clean_params(e["kind"], p if isinstance(p := e.get("params"), dict) else {})
         if i is None or j is None or j < i or params is None:
             continue
         a = words[i]["start"]
@@ -235,7 +236,7 @@ def report(answer: dict, words: list[dict]) -> dict:
         v = answer.get(key)
         return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
 
-    fmt = answer.get("format") if isinstance(answer.get("format"), dict) else {}
+    fmt = f if isinstance(f := answer.get("format"), dict) else {}
     clips = []
     for c in fmt.get("clips", []) if isinstance(fmt.get("clips"), list) else []:
         if isinstance(c, dict) and (i := _idx(c.get("from"), n)) is not None and (j := _idx(c.get("to"), n)) is not None and j > i:
