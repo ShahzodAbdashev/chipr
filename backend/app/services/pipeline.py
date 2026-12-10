@@ -7,13 +7,15 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 from pathlib import Path
 
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app import repo
 from app.config import Settings
-from app.db import EditOp, Project
+from app.db import EditOp, JobEvent, Project
 from app.services import llm, media, overlays, planner, quality, render, rules, scribe, timeline
 from app.services.rules import Op
 
@@ -23,10 +25,35 @@ OVERLAY_KINDS = frozenset(overlays.TEMPLATES)
 RENDERS = {"draft": ("proxy.mp4", "draft.mp4", 720, 26, None), "export": ("source", "export.mp4", 1080, 20, None),
            "export_916": ("source", "export_916.mp4", 1920, 20, 9 / 16)}
 _locks: dict[str, asyncio.Lock] = {}  # ponytail: in-process lock; a job queue owns this once workers are separate
+PROJECT_ID = re.compile(r"[0-9a-f]{32}")  # uuid4().hex
+BAD_FILE = "This file could not be read as a video. Try another file."
+FAILED = "Something went wrong while editing this video. Press Retry."
+RESTARTED = "The server restarted while this video was being analyzed. Press Retry."
+RENDER_FAILED = "The render failed. Press Update draft again."
+RENDER_RESTARTED = "The server restarted during the render. Press Update draft again."
 
 
 def project_dir(settings: Settings, project_id: str) -> Path:
+    if not PROJECT_ID.fullmatch(project_id):  # never let an id walk out of the projects folder (#22)
+        raise ValueError(f"bad project id: {project_id!r}")
     return settings.data_dir / "projects" / project_id
+
+
+async def recover(sm: async_sessionmaker[AsyncSession]) -> None:
+    """On startup: jobs that were running when the process died never finish, so mark them failed.
+    ponytail: correct only with one API process (a second one would fail the first one's live jobs);
+    a job queue that owns job state replaces this (#42)."""
+    async with sm() as s:
+        q = select(Project).where(Project.status.in_(["uploaded", "processing"]) | Project.renders.is_not(None))
+        for p in (await s.execute(q)).scalars():
+            if p.status in ("uploaded", "processing"):
+                p.status = "failed"
+                s.add(JobEvent(project_id=p.id, step="orchestrator", status="failed", pct=100, message=RESTARTED))
+            stuck = {k: {**v, "state": "failed", "error": RENDER_RESTARTED}
+                     for k, v in (p.renders or {}).items() if v.get("state") in ("queued", "rendering")}
+            if stuck:
+                p.renders = {**p.renders, **stuck}
+        await s.commit()
 
 
 def seed_transcript(settings: Settings, source: Path) -> Path | None:
@@ -62,9 +89,13 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
         async def emit(step: str, status: str, pct: int, msg: str = "") -> None:
             await repo.add_event(s, project_id, step, status, pct, msg)
 
+        user_msg = BAD_FILE
         try:
-            p.status = "processing"
+            # a retry starts clean: ops, report and renders of the failed attempt go away
+            await s.execute(delete(EditOp).where(EditOp.project_id == project_id))
+            p.status, p.report, p.renders = "processing", None, None
             await s.commit()
+            s.expire(p, ["ops"])
 
             # 1 · ingest
             await emit("orchestrator", "working", 10, "Reading your video")
@@ -78,6 +109,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                 await media.extract_audio(d / "source", d / "audio16k.wav")
                 await media.extract_audio(d / "source", d / "audio48k.wav", 48000)
             await emit("orchestrator", "done", 100, f"{meta['width']}×{meta['height']} · {dur:.0f} s")
+            user_msg = FAILED
 
             words: list[dict] = []
             events: list[dict] = []
@@ -188,16 +220,16 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
             await emit("draft", "working", 50, f"{len(ops)} edits · rendering Draft 1")
             await render_project(s, p, settings, "draft")
             if (p.renders or {}).get("draft", {}).get("state") == "failed":
-                raise RuntimeError(p.renders["draft"].get("error", "render failed"))
+                raise RuntimeError("Draft 1 render failed")  # details were logged by render_project
             p.status = "ready"
             await s.commit()
             await emit("draft", "done", 100, f"Draft 1 ready · {p.renders['draft']['duration']:.0f} s")
-        except Exception as e:
+        except Exception:  # details go to the log; the user gets a plain message without server paths
             log.exception("pipeline failed for %s", project_id)
             await s.rollback()
             p.status = "failed"
             await s.commit()
-            await emit("orchestrator", "failed", 100, str(e)[:300])
+            await emit("orchestrator", "failed", 100, user_msg)
 
 
 async def render_project(s: AsyncSession, p: Project, settings: Settings, which: str) -> None:
@@ -227,9 +259,9 @@ async def render_project(s: AsyncSession, p: Project, settings: Settings, which:
                 report = dict(p.report or {})
                 report["length"] = {"raw": round(p.duration, 2), "draft": round(dur, 2), "saved": round(p.duration - dur, 2)}
                 p.report = report
-        except Exception as e:  # keep the previous file and tell the user
+        except Exception:  # keep the previous file and tell the user; details in the log
             log.exception("render %s failed for %s", which, p.id)
-            state = {**prev, "state": "failed", "error": str(e)[:300]}
+            state = {**prev, "state": "failed", "error": RENDER_FAILED}
         p.renders = {**(p.renders or {}), which: state}
         await s.commit()
 

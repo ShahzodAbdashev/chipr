@@ -207,3 +207,87 @@ async def test_api_errors_and_decision_log(client, sample_video):
         rows = (await s.execute(select(DecisionLog).where(DecisionLog.project_id == pid))).scalars().all()
     assert [r.decision for r in rows] == ["undo", "keep", None]  # append-only: every change, in order
     assert rows[0].signals.get("rule") in ("pause", "filler") and rows[0].kind == "cut"
+
+
+@pytest.mark.parametrize("pid", ["%2e%2e", "..%2f..", "nope", "ABCDEF0123456789ABCDEF0123456789", "0" * 31])
+async def test_project_id_must_be_uuid_hex(client, pid):
+    (client.app.state.settings.data_dir / "proxy.mp4").write_bytes(b"x")  # what %2e%2e used to serve
+    for path in ("", "/media/proxy.mp4", "/timeline", "/events"):
+        assert (await client.get(f"/api/projects/{pid}{path}")).status_code == 404, path
+    assert (await client.post(f"/api/projects/{pid}/retry")).status_code == 404
+
+
+async def test_corrupt_upload_fails_with_plain_message_and_retry(client):
+    r = await client.post("/api/projects", files={"file": ("broken.mp4", b"not a video at all", "video/mp4")})
+    pid = r.json()["id"]
+    assert (await client.get(f"/api/projects/{pid}")).json()["status"] == "failed"
+    ev = (await client.get(f"/api/projects/{pid}/events")).text
+    assert "This file could not be read as a video. Try another file." in ev
+    assert "ffprobe" not in ev and str(client.app.state.settings.data_dir) not in ev  # no server details
+
+    r = await client.post(f"/api/projects/{pid}/retry")
+    assert r.status_code == 202 and r.json()["id"] == pid
+    ev = (await client.get(f"/api/projects/{pid}/events")).text
+    assert '"message": "Retrying"' in ev and ev.count("could not be read") == 2  # ran again, failed again
+
+
+async def test_retry_reruns_pipeline_without_duplicate_ops(client, sample_video):
+    from app import repo
+
+    with sample_video.open("rb") as f:
+        pid = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()["id"]
+    r = await client.post(f"/api/projects/{pid}/retry")
+    assert r.status_code == 409 and r.json()["detail"] == "Only a failed video can be retried"
+    ops = (await client.get(f"/api/projects/{pid}")).json()["ops"]
+    async with client.app.state.sessionmaker() as s:  # e.g. Draft 1 render failed after the ops were saved
+        p = await repo.get_project(s, pid)
+        p.status = "failed"
+        await s.commit()
+    assert (await client.post(f"/api/projects/{pid}/retry")).status_code == 202
+    p = (await client.get(f"/api/projects/{pid}")).json()
+    assert p["status"] == "ready" and len(p["ops"]) == len(ops)
+    assert p["renders"]["draft"] == {**p["renders"]["draft"], "state": "ready", "version": 1}
+
+
+async def test_render_failure_has_plain_message(client, sample_video, monkeypatch):
+    from app.services import render as render_mod
+
+    with sample_video.open("rb") as f:
+        pid = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()["id"]
+
+    async def boom(*_a, **_k):
+        raise RuntimeError("ffmpeg failed: /secret/path/draft.mp4")
+
+    monkeypatch.setattr(render_mod, "render", boom)
+    await client.post(f"/api/projects/{pid}/render/draft")
+    draft = (await client.get(f"/api/projects/{pid}")).json()["renders"]["draft"]
+    assert draft["state"] == "failed" and draft["error"] and "/secret" not in draft["error"]
+
+
+async def test_startup_marks_crashed_jobs_failed(client):
+    from sqlalchemy import select
+
+    from app.db import JobEvent, Project
+
+    ids = {k: k * 32 for k in "abc"}
+    sm = client.app.state.sessionmaker
+    async with sm() as s:
+        s.add_all([Project(id=ids["a"], filename="a.mp4", status="processing"),
+                   Project(id=ids["b"], filename="b.mp4", status="uploaded"),
+                   Project(id=ids["c"], filename="c.mp4", status="ready",
+                           renders={"draft": {"state": "rendering", "version": 1, "duration": 3.0},
+                                    "export": {"state": "queued"}, "export_916": {"state": "ready", "version": 1}})])
+        await s.commit()
+    app = create_app(client.app.state.settings)
+    async with app.router.lifespan_context(app):  # a restart after a crash
+        pass
+    async with sm() as s:
+        ps = {p.id[0]: p for p in (await s.execute(select(Project).where(Project.id.in_(ids.values())))).scalars()}
+        evs = (await s.execute(select(JobEvent).where(JobEvent.project_id == ids["a"]))).scalars().all()
+    assert ps["a"].status == ps["b"].status == "failed" and ps["c"].status == "ready"
+    assert [(e.step, e.status, e.message) for e in evs] == [
+        ("orchestrator", "failed", "The server restarted while this video was being analyzed. Press Retry.")]
+    msg = "The server restarted during the render. Press Update draft again."
+    assert ps["c"].renders["draft"] == {"state": "failed", "version": 1, "duration": 3.0, "error": msg}
+    assert ps["c"].renders["export"] == {"state": "failed", "error": msg}
+    assert ps["c"].renders["export_916"]["state"] == "ready"

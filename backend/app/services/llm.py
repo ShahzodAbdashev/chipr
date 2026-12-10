@@ -35,9 +35,11 @@ async def ask_json(prompt: str, settings: Settings) -> dict:
     if settings.llm_backend == "api":
         import anthropic
 
-        client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key or None)
+        client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key or None, timeout=180, max_retries=1)
         msg = await client.messages.create(
             model=settings.llm_model, max_tokens=16000, messages=[{"role": "user", "content": prompt}]
         )
+        if msg.stop_reason == "max_tokens":
+            raise LLMError("answer cut off at max_tokens=16000, JSON is incomplete")
         return extract_json(next(b.text for b in msg.content if b.type == "text"))
     raise LLMError("LLM_BACKEND not set")
