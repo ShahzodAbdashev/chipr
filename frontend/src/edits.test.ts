@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ApiOp } from './api'
-import { changeBody, fields, fmtT, isEdited, nudge, parseT, resetBody, toParams, wordEdits } from './edits'
+import { captionStyle, changeBody, fields, fmtT, isEdited, nudge, parseT, resetBody, suggestedEdits, toParams, wordEdits } from './edits'
 
 const op = (o: Partial<ApiOp>): ApiOp => ({
   op_id: 'op1', agent: 'cut', kind: 'cut', start: 12.34, end: 14, why: 'Long pause', params: {},
@@ -70,5 +70,29 @@ describe('wordEdits', () => {
     const words = [{ i: 7, w: 'Salom' }, { i: 8, w: 'bugn' }, { i: 9, w: 'ehh' }]
     expect(wordEdits(words, ['Salom', 'bugun ', ''])).toEqual([{ i: 8, w: 'bugun' }, { i: 9, w: '' }])
     expect(wordEdits(words, ['Salom', 'bugn', 'ehh'])).toEqual([])
+  })
+})
+
+describe('caption fixes and hidden words (#79, #80)', () => {
+  it('a hidden word box starts empty: left empty it stays hidden, typed it comes back', () => {
+    const words = [{ i: 1, w: 'Salom' }, { i: 2, w: 'API', hidden: true }]
+    expect(wordEdits(words, ['Salom', ''])).toEqual([])
+    expect(wordEdits(words, ['Salom', 'API'])).toEqual([{ i: 2, w: 'API' }])
+  })
+  it('Accept all sends every open AI fix, never one on a hidden word', () => {
+    const fix = (w: string) => ({ w, why: 'misheard' })
+    const lines = [
+      { text: 'a b', start: 0, end: 1, words: [{ i: 1, w: "Westminster'di", suggest: fix("Westminster'da") }, { i: 2, w: 'b' }] },
+      { text: 'c', start: 1, end: 2, words: [{ i: 3, w: 'c', hidden: true, suggest: fix('d') }, { i: 4, w: 'e', suggest: fix('f') }] },
+      { text: 'old', start: 2, end: 3 },
+    ]
+    expect(suggestedEdits(lines)).toEqual([{ i: 1, w: "Westminster'da" }, { i: 4, w: 'f' }])
+  })
+})
+
+describe('captionStyle (#81)', () => {
+  it('fills defaults and ignores unknown values', () => {
+    expect(captionStyle({})).toEqual({ highlight: 'blue', size: 'm', position: 'bottom' })
+    expect(captionStyle({ highlight: 'yellow', size: 'xl', position: 'top' })).toEqual({ highlight: 'yellow', size: 'm', position: 'top' })
   })
 })

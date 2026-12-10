@@ -28,7 +28,7 @@ In a git worktree, the code under test is the worktree's; `frontend/node_modules
 
 Isolation: the user's own dev servers (:8000, :5173, database `chipr`) are never touched; launch refuses if 8002/5175 are
 taken. One instance per slot: a second `launch` refuses while the first is alive. Another agent or worktree runs its own
-instance with `VERIFY_SLOT=N` (2-9) on every command: ports `8002+10(N-1)` / `5175+10(N-1)` (slot 2: 8012 / 5185),
+instance with `VERIFY_SLOT=N` (2-9) on every command: ports `8900+N` / `5900+N` (slot 2: 8902 / 5902, kept apart from e2e ports),
 database `chipr_verify_N`, run dir `tmp/verify/run-N`, evidence dirs end in `-N`.
 
 Prerequisites (not installed by launch): `backend/.venv` (`uv sync`), `frontend/node_modules` + Playwright Chromium

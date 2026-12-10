@@ -11,6 +11,12 @@ from app.services.timeline import Timeline
 ACCENT = "&H00FB9C3F&"  # #3F9CFB (ASS colours are BGR)
 YELLOW = "&H0045D6FF&"  # #FFD645
 WHITE = "&H00FFFFFF&"
+# caption style (#81), the captions op's params; the first value of each is the default (today's look)
+CAPTION_STYLE = {"highlight": ("blue", "yellow", "white", "none"), "size": ("m", "s", "l"),
+                 "position": ("bottom", "lower", "top")}
+HIGHLIGHT = {"blue": ACCENT, "yellow": YELLOW, "white": WHITE, "none": WHITE}
+GREY = "&H00A0A0A0&"  # highlight "white": the other words of the line are grey, the spoken one white
+CAP_SIZE = {"s": .045, "m": .055, "l": .068}  # share of the frame height
 
 
 @dataclass(frozen=True)
@@ -154,7 +160,13 @@ def _render(kind: str, p: dict, t0: float, t1: float, w: int, h: int) -> list[st
     return []  # emphasis: zoom is in the timeline, highlighted words in the captions
 
 
-def _header(w: int, h: int) -> str:
+def caption_style(params: dict) -> dict:
+    """Highlight / size / position with the defaults filled in; unknown values fall back to the default."""
+    return {k: params.get(k) if params.get(k) in vals else vals[0] for k, vals in CAPTION_STYLE.items()}
+
+
+def _header(w: int, h: int, cap: dict | None = None) -> str:
+    cap = caption_style(cap or {})
     def style(name, size, colour, outline_colour, border_style, outline, align=5, margin_v=0):
         return (f"Style: {name},Manrope,{size},{colour},{colour},{outline_colour},&H00000000,-1,0,0,0,100,100,0,0,"
                 f"{border_style},{outline},0,{align},{int(w * .06)},{int(w * .06)},{margin_v},1")
@@ -164,7 +176,8 @@ def _header(w: int, h: int) -> str:
         ("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
          "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
          "MarginR, MarginV, Encoding"),
-        style("Cap", int(h * .055), WHITE, "&H00141414&", 1, max(3, h // 150), 2, int(h * .07)),
+        style("Cap", int(h * CAP_SIZE[cap["size"]]), WHITE, "&H00141414&", 1, max(3, h // 150),
+              8 if cap["position"] == "top" else 2, int(h * (.2 if cap["position"] == "lower" else .07))),
         style("Card", int(h * .05), WHITE, "&H30141414&", 3, max(6, h // 70)),
         style("Accent", int(h * .065), WHITE, f"&H00{ACCENT[4:10]}&", 3, max(8, h // 60)),
         style("Big", int(h * .16), ACCENT, "&H00141414&", 1, max(3, h // 180)),
@@ -203,6 +216,10 @@ def build_ass(tl: Timeline, words: list[dict], w: int, h: int) -> str:
         if span:
             evs += _render(o.kind, o.params, span[0], span[1], w, h)
     if tl.captions:
+        cap = caption_style(tl.caption_style)
+        current = HIGHLIGHT[cap["highlight"]]
+        strong_c = ACCENT if cap["highlight"] == "yellow" else YELLOW  # emphasis words stay apart from the current one
+        rest = GREY if cap["highlight"] == "white" else WHITE
         emph = [(tl.span(a, b), {norm(x) for x in ws}) for a, b, ws in tl.emphasis]
         lines = caption_lines(tl, words)
         for n, line in enumerate(lines):
@@ -213,10 +230,10 @@ def build_ass(tl: Timeline, words: list[dict], w: int, h: int) -> str:
                 parts = []
                 for j, (word, wa, *_) in enumerate(line):
                     strong = any(s and s[0] <= wa < s[1] and norm(word) in ws for s, ws in emph)
-                    colour = ACCENT if j == k else YELLOW if strong else WHITE
+                    colour = current if j == k else strong_c if strong else rest
                     parts.append(rf"{{\1c{colour}}}{text(word)}")
                 evs.append(_ev(a, b, "Cap", " ".join(parts), 2))
-    return _header(w, h) + "\n" + "\n".join(evs) + "\n"
+    return _header(w, h, tl.caption_style) + "\n" + "\n".join(evs) + "\n"
 
 
 def build_srt(tl: Timeline, words: list[dict]) -> str:

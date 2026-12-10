@@ -3,8 +3,11 @@ import { mmss, toEdit, type ApiOp } from './api'
 
 export interface Seg { start: number; end: number; rate: number; zoom: number; out_start: number }
 export interface ApiTimeline { duration: number; segs: Seg[]; lines: Line[] }
-/** Caption line in draft time; words: transcript word numbers + (edited) text, hidden words left out */
-export interface Line { text: string; start: number; end: number; words?: { i: number; w: string }[] }
+/** Caption word: transcript word number + (edited) text. hidden: the user hid it (w = its original text, not in
+ *  `text` nor the video); suggest: an AI caption fix waiting for Accept / Reject (#80) */
+export interface Word { i: number; w: string; hidden?: boolean; suggest?: { w: string; why: string } }
+/** Caption line in draft time */
+export interface Line { text: string; start: number; end: number; words?: Word[] }
 
 export type Kind = 'cap' | 'anim' | 'vid' | 'cut' | 'voice'
 export interface Clip { id: string; label: string; start: number; end: number; opId?: string; off?: boolean } // off: not in the video

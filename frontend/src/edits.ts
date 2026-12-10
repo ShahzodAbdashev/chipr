@@ -1,5 +1,6 @@
 // User edits of AI ops and captions: time fields, template slots, change/reset bodies, caption word edits. Pure, unit-tested.
 import type { ApiOp, OpChange } from './api'
+import type { Line, Word } from './timeline'
 
 type Params = ApiOp['params']
 
@@ -62,8 +63,8 @@ export function changeBody(op: ApiOp, start: string, end: string, fs: Field[]): 
   return body
 }
 
-/** Differs from the AI's original. The server keeps `edited` and `original` after a reset, so compare
- *  (times to 10 ms: the server rounds them to 1 ms). */
+/** Differs from the AI's original (times to 10 ms: the server rounds them to 1 ms; it also clears `edited` once the
+ *  values are back to the original). */
 export const isEdited = (op: ApiOp) => !!op.edited && !!op.original && (Math.abs(op.start - op.original.start) > 0.01 ||
   Math.abs(op.end - op.original.end) > 0.01 || JSON.stringify(op.params) !== JSON.stringify(op.original.params))
 
@@ -75,6 +76,21 @@ export function resetBody(op: ApiOp): OpChange | undefined {
   return { start: o.start, end: o.end, ...(JSON.stringify(op.params) !== JSON.stringify(o.params) ? { params: o.params } : {}) }
 }
 
-/** Caption line inputs -> only the words that changed ("" hides a word) */
-export const wordEdits = (words: { i: number; w: string }[], values: string[]) =>
-  words.flatMap((x, k) => (values[k].trim() === x.w ? [] : [{ i: x.i, w: values[k].trim() }]))
+/** Caption line inputs -> only the words that changed ("" hides a word; a hidden word's box starts empty) */
+export const wordEdits = (words: Word[], values: string[]) =>
+  words.flatMap((x, k) => (values[k].trim() === (x.hidden ? '' : x.w) ? [] : [{ i: x.i, w: values[k].trim() }]))
+
+/** What "Accept all" sends: every open AI caption fix */
+export const suggestedEdits = (lines: Line[]) =>
+  lines.flatMap((l) => (l.words ?? []).flatMap((x) => (x.suggest && !x.hidden ? [{ i: x.i, w: x.suggest.w }] : [])))
+
+// Caption style (#81), as overlays.CAPTION_STYLE in the backend: the first value of each is the default look
+export const CAPTION_STYLE = {
+  highlight: ['blue', 'yellow', 'white', 'none'], size: ['m', 's', 'l'], position: ['bottom', 'lower', 'top'],
+} as const
+export type CaptionStyle = { [K in keyof typeof CAPTION_STYLE]: (typeof CAPTION_STYLE)[K][number] }
+export function captionStyle(params: Params): CaptionStyle {
+  const pick = <K extends keyof CaptionStyle>(k: K) =>
+    ((CAPTION_STYLE[k] as readonly string[]).includes(params[k] as string) ? params[k] : CAPTION_STYLE[k][0]) as CaptionStyle[K]
+  return { highlight: pick('highlight'), size: pick('size'), position: pick('position') }
+}

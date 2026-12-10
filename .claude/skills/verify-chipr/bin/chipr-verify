@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Isolated chipr instance for verification: own DB (chipr_verify), own data dir, ports 8002 (API) / 5175 (web).
 # Never touches the user's dev servers on 8000/5173 or the `chipr` database.
-# VERIFY_SLOT=N (default 1) runs another instance next to it: ports +10*(N-1), DB chipr_verify_N, tmp/verify/run-N.
+# VERIFY_SLOT=N (default 1) runs another instance next to it: ports 890N / 590N, DB chipr_verify_N, tmp/verify/run-N.
 #   chipr-verify launch [--no-ai]      start backend + frontend, wait until usable
 #   chipr-verify doctor                read-only: is this instance worth driving?
 #   chipr-verify check [kind] [video]  kind = feature|regression|ui|integration|resilience|all (default all):
@@ -15,7 +15,9 @@ ROOT=$(git -C "$(dirname "$SELF")" rev-parse --show-toplevel)                 # 
 MAIN=$(git -C "$ROOT" worktree list --porcelain | awk 'NR==1{print $2}')    # main checkout: deps, seeds, db container
 SLOT=${VERIFY_SLOT:-1}; [[ $SLOT =~ ^[1-9]$ ]] || { echo "VERIFY_SLOT must be 1-9" >&2; exit 2; }
 if [ "$SLOT" = 1 ]; then SFX=""; else SFX="-$SLOT"; fi
-RUN=$ROOT/tmp/verify/run$SFX; API_PORT=$((8002 + 10 * (SLOT - 1))); WEB_PORT=$((5175 + 10 * (SLOT - 1)))
+# slot 1: 8002 / 5175; slots 2-9: 8902-8909 / 5902-5909, away from the 80xx/51xx-52xx ports e2e runs pick (#79)
+RUN=$ROOT/tmp/verify/run$SFX; API_PORT=8002; WEB_PORT=5175
+if [ "$SLOT" != 1 ]; then API_PORT=$((8900 + SLOT)); WEB_PORT=$((5900 + SLOT)); fi
 DB=chipr_verify${SFX/-/_}
 DB_URL=postgresql+asyncpg://chipr:chipr@127.0.0.1:54329/$DB
 COMPOSE=$MAIN/backend/docker-compose.yml                                     # one Postgres container for all worktrees

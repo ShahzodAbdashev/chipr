@@ -340,10 +340,9 @@ async function userEdits(page) {
     await card.getByRole('button', { name: 'Reset to AI' }).click()
     await expect(card).not.toContainText('Edited')
     await expect(card.getByRole('button', { name: 'Reset to AI' })).toHaveCount(0)
-    const op = (await project(S.id)).ops.find((o) => o.op_id === cutId) // `edited`/`original` stay: compare the values
-    if (!op.original || Math.abs(op.start - op.original.start) > 0.01 || Math.abs(op.end - op.original.end) > 0.01)
-      throw new Error(`not back to the AI range: ${JSON.stringify(op)}`)
-    return `${cutId} back to ${op.start}–${op.end} (AI ${op.original.start}–${op.original.end})`
+    const op = (await project(S.id)).ops.find((o) => o.op_id === cutId) // back to the AI's values: no longer edited (#79)
+    if (op.edited || op.original) throw new Error(`still edited after Reset to AI: ${JSON.stringify(op)}`)
+    return `${cutId} back to ${op.start}–${op.end}, edited=false`
   })
   await check(K, 'user-edits: edit an animation text -> op params and the rendered draft have it', null, async () => {
     await openGroups()
@@ -380,6 +379,39 @@ async function userEdits(page) {
     if (!text.includes(fixed)) throw new Error(`draft.srt has no "${fixed}"`)
     await page.getByRole('tab', { name: 'Edits' }).click()
     return `"${was}" -> "${fixed}" in draft.srt`
+  })
+  await check(K, 'captions: accept an AI caption fix -> draft.srt has it after Update draft; decision_log word_fix', null, async () => {
+    await page.getByRole('tab', { name: 'Captions' }).click()
+    const sug = page.getByRole('button', { name: /^AI suggests / }).first()
+    if (!(await sug.count())) throw (LLM ? blocked('the AI found no caption mistakes in this video (try the user seed video)') : blocked('needs AI (launched --no-ai)'))
+    const [, want, was] = (await sug.getAttribute('aria-label')).match(/^AI suggests (.+) for (.+)$/)
+    await sug.click()
+    const before = Number(sql("select count(*) from decision_log where kind = 'word_fix'"))
+    await page.getByRole('group', { name: `AI fix for ${was}` }).getByRole('button', { name: 'Accept' }).click()
+    await expect(page.getByRole('button', { name: `AI suggests ${want} for ${was}` })).toHaveCount(0)
+    await expect.poll(() => Number(sql("select count(*) from decision_log where kind = 'word_fix' and decision = 'accept'"))).toBeGreaterThan(0)
+    await update()
+    const text = await srt()
+    if (!text.includes(want)) throw new Error(`draft.srt has no "${want}"`)
+    await page.getByRole('tab', { name: 'Edits' }).click()
+    return `"${was}" -> "${want}" in draft.srt; word_fix rows ${before} -> ${sql("select count(*) from decision_log where kind = 'word_fix'")}`
+  })
+  await check(K, 'captions: highlight Yellow -> draft.ass has the yellow colour after Update draft', null, async () => {
+    await page.getByRole('tab', { name: 'Captions' }).click()
+    const yellow = page.getByRole('group', { name: 'Caption highlight' }).getByRole('button', { name: 'Yellow' })
+    if (!(await yellow.count())) throw blocked('no caption style row (no captions op?)')
+    await yellow.click()
+    await expect(yellow).toHaveAttribute('aria-pressed', 'true')
+    const cap = await waitFor(async () => (await project(S.id)).ops.find((o) => o.kind === 'captions'), (o) => o?.params?.highlight === 'yellow', 10_000, 'captions op')
+    await update()
+    const ass = await (await fetch(`${API}/api/projects/${S.id}/media/draft.ass?t=${Date.now()}`)).text()
+    writeFileSync(`${OUT}/draft.ass`, ass)
+    const words = ass.split('\n').filter((l) => l.includes(',Cap,'))
+    if (!words.some((l) => l.includes('\\1c&H0045D6FF&'))) throw new Error('no yellow (&H0045D6FF&) caption word in draft.ass')
+    await page.getByRole('group', { name: 'Caption highlight' }).getByRole('button', { name: 'Blue' }).click() // back to the default
+    await expect.poll(async () => (await project(S.id)).ops.find((o) => o.kind === 'captions').edited).toBe(false)
+    await page.getByRole('tab', { name: 'Edits' }).click()
+    return `${cap.op_id} params ${JSON.stringify(cap.params)}; ${words.length} caption events, yellow highlight in draft.ass; back to Blue = not edited`
   })
 }
 

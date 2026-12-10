@@ -43,6 +43,7 @@ class Timeline:
     overlays: list[OpLike] = field(default_factory=list)  # active template ops, still in source time
     voice: dict | None = None  # params of the active voice cleanup op
     captions: bool = False
+    caption_style: dict = field(default_factory=dict)  # params of the captions op: highlight, size, position (#81)
     emphasis: list[tuple[float, float, list[str]]] = field(default_factory=list)  # source range + words to highlight
 
     @property
@@ -127,5 +128,6 @@ def build(ops: Sequence[OpLike], duration: float, overlay_kinds: frozenset[str] 
         overlays=sorted([o for o in on if o.kind in overlay_kinds], key=lambda o: o.start),
         voice=voice,
         captions=any(o.kind == "captions" for o in on),
+        caption_style=next((dict(o.params) for o in on if o.kind == "captions"), {}),
         emphasis=[(o.start, o.end, list(o.params.get("words", []))) for o in on if o.kind == "emphasis"],
     )

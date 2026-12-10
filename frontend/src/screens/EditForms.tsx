@@ -1,10 +1,10 @@
 // Inline editors shared by the Draft review list and the Pro editor: change an AI op (range, animation text) and fix
 // the words of a caption line. Enter saves, Esc cancels, focus goes back to the Edit button.
-import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { Fragment, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Icon } from '../ui'
 import type { ApiOp, OpChange } from '../api'
-import { changeBody, fields, fmtT, nudge, resetBody, wordEdits } from '../edits'
-import { isAnim, type Line } from '../timeline'
+import { CAPTION_STYLE, captionStyle, changeBody, fields, fmtT, nudge, resetBody, wordEdits, type CaptionStyle } from '../edits'
+import { isAnim, type Line, type Word } from '../timeline'
 import './EditForms.css'
 
 const WHOLE = new Set(['voice', 'captions'])
@@ -83,38 +83,59 @@ function OpForm({ op, busy, error, onSave, onError, onCancel, onPlay }: {
   )
 }
 
-/** One caption line: time (seeks the draft), its words, and an editor with one input per word (empty hides it). */
-export function CaptionLine({ line, onSeek, save }: {
+/** One caption line: time (seeks the draft), its words, and an editor with one input per word (empty hides it).
+ *  An AI caption fix (#80) is a highlighted word: click -> "AI suggests X · why", Accept / Reject. A hidden word is
+ *  struck through: click brings it back (#79). */
+export function CaptionLine({ line, onSeek, save, reject }: {
   line: Line; onSeek?: (draftT: number) => void; save: (edits: { i: number; w: string }[]) => Promise<unknown>
+  reject?: (i: number) => Promise<unknown>
 }) {
   const [values, setValues] = useState<string[] | null>(null)
+  const [ask, setAsk] = useState<Word | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
   const words = line.words
   const close = () => { setValues(null); setError(''); btn.current?.focus() }
-  const submit = async (e: FormEvent) => {
+  const run = async (f: () => Promise<unknown>, done: () => void) => {
+    setBusy(true)
+    setError('')
+    try { await f(); done() } catch (x) { setError((x as Error).message) } finally { setBusy(false) }
+  }
+  const submit = (e: FormEvent) => {
     e.preventDefault()
     const edits = wordEdits(words!, values!)
     if (!edits.length) return close()
-    setBusy(true)
-    setError('')
-    try { await save(edits); close() } catch (x) { setError((x as Error).message) } finally { setBusy(false) }
+    run(() => save(edits), close)
   }
-  const text = words ? words.map((w) => w.w).join(' ') : line.text
+  const text = words ? words.filter((w) => !w.hidden).map((w) => w.w).join(' ') : line.text
+  const word = (w: Word) => w.hidden
+    ? <button className="ef-w ef-w--hidden" disabled={busy} aria-label={`Bring back hidden word: ${w.w}`} title="Hidden from the captions · click to bring it back"
+      onClick={() => run(() => save([{ i: w.i, w: w.w }]), () => {})}><s>{w.w}</s></button>
+    : w.suggest ? <button className="ef-w ef-w--sug" aria-expanded={ask?.i === w.i} aria-label={`AI suggests ${w.suggest.w} for ${w.w}`}
+      onClick={() => setAsk((a) => (a?.i === w.i ? null : w))}>{w.w}</button>
+    : w.w
   return (
     <div className="ef-line">
       <div className="ef-row">
         {onSeek ? <button className="mono dr-at ef-at" aria-label={`Play captions from ${fmtT(line.start)}`} onClick={() => onSeek(line.start)}>{fmtT(line.start)}</button>
           : <span className="mono ef-at">{fmtT(line.start)}</span>}
-        <span className="ef-line__text">{text}</span>
+        <span className="ef-line__text">{words ? words.map((w, k) => <Fragment key={w.i}>{k ? ' ' : ''}{word(w)}</Fragment>) : text}</span>
         {words && <button ref={btn} aria-expanded={!!values} aria-label={`Edit caption: ${text}`} className="btn btn--ghost btn--sm"
-          onClick={() => (values ? close() : setValues(words.map((w) => w.w)))}><Icon.Pencil width={14} height={14} />Edit</button>}
+          onClick={() => (values ? close() : setValues(words.map((w) => (w.hidden ? '' : w.w))))}><Icon.Pencil width={14} height={14} />Edit</button>}
       </div>
+      {ask?.suggest && <div className="ef-row ef-sug" role="group" aria-label={`AI fix for ${ask.w}`}>
+        <span className="ef-sug__text">AI suggests <b>{ask.suggest.w}</b> · {ask.suggest.why}</span>
+        <button className="btn btn--primary btn--sm" disabled={busy} onClick={() => run(() => save([{ i: ask.i, w: ask.suggest!.w }]), () => setAsk(null))}>Accept</button>
+        {reject && <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => run(() => reject(ask.i), () => setAsk(null))}>Reject</button>}
+      </div>}
+      {!values && error && <p role="alert" className="error ef-error">{error}</p>}
       {values && <form className="ef" aria-label="Edit caption words" onSubmit={submit} onKeyDown={escTo(close)}>
         <div className="ef-words">
           {values.map((v, k) => (
-            <input key={words![k].i} aria-label={`Word ${k + 1}: ${words![k].w}`} className="input ef-input ef-word" value={v} size={Math.max(2, v.length)}
+            <input key={words![k].i} aria-label={`Word ${k + 1}${words![k].hidden ? ' (hidden)' : ''}: ${words![k].w}`}
+              placeholder={words![k].hidden ? words![k].w : undefined} className="input ef-input ef-word" value={v}
+              size={Math.max(2, v.length || (words![k].hidden ? words![k].w.length : 0))}
               onChange={(e) => setValues((all) => all!.map((x, j) => (j === k ? e.target.value : x)))} />
           ))}
         </div>
@@ -125,6 +146,45 @@ export function CaptionLine({ line, onSeek, save }: {
           <button type="button" className="btn btn--ghost btn--sm" onClick={close}>Cancel</button>
         </div>
       </form>}
+    </div>
+  )
+}
+
+const STYLE_LABEL: Record<keyof CaptionStyle, string> = { highlight: 'Highlight', size: 'Size', position: 'Position' }
+const STYLE_NAME: Record<string, string> = {
+  blue: 'Blue', yellow: 'Yellow', white: 'White', none: 'None', s: 'S', m: 'M', l: 'L', bottom: 'Bottom', lower: 'Lower third', top: 'Top',
+}
+
+/** Caption style (#81): highlight colour, size and position of the captions op, saved at once, with a preview line. */
+export function CaptionStyleRow({ op, change }: { op: ApiOp; change: (c: OpChange) => Promise<unknown> }) {
+  const st = captionStyle(op.params)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const keys = Object.keys(CAPTION_STYLE) as (keyof CaptionStyle)[]
+  const set = async (k: keyof CaptionStyle, v: string) => {
+    if (st[k] === v) return
+    const next = { ...st, [k]: v }
+    setBusy(true)
+    setError('')
+    // only what differs from the default: all defaults = {} = the AI's own look, not "edited"
+    try { await change({ params: Object.fromEntries(keys.filter((x) => next[x] !== CAPTION_STYLE[x][0]).map((x) => [x, next[x]])) }) }
+    catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+  return (
+    <div className="ef-style" role="group" aria-label="Caption style">
+      {keys.map((k) => (
+        <div key={k} className="ef-row">
+          <span className="ef-label ef-style__label">{STYLE_LABEL[k]}</span>
+          <div role="group" aria-label={`Caption ${STYLE_LABEL[k].toLowerCase()}`} className="ef-row">
+            {CAPTION_STYLE[k].map((v) => <button key={v} aria-pressed={st[k] === v} disabled={busy} className={'btn btn--ghost btn--sm' + (st[k] === v ? ' is-on' : '')}
+              onClick={() => set(k, v)}>{STYLE_NAME[v]}</button>)}
+          </div>
+        </div>
+      ))}
+      <div className={`ef-preview ef-preview--${st.position} ef-preview--${st.size} ef-preview--${st.highlight}`} aria-hidden="true">
+        <span className="ef-preview__line">Bugun <span className="ef-preview__hl">REST API</span> yozamiz</span>
+      </div>
+      {error && <p role="alert" className="error ef-error">{error}</p>}
     </div>
   )
 }
