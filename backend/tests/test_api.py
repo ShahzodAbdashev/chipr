@@ -728,3 +728,36 @@ async def test_user_fixes_caption_words(client, sample_video, monkeypatch):
         (await s.get(Project, pid)).status = "rendering"
         await s.commit()
     assert (await client.patch(url, json={"edits": [{"i": 0, "w": "x"}]})).status_code == 409
+
+
+async def test_edits_count_as_activity_for_retention(client, sample_video, monkeypatch):
+    """Changing an AI edit or a caption word keeps the project alive (#65): last_activity_at moves."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import update
+
+    from app.db import Project
+
+    pid, _ = await _project_with_words(client, sample_video, monkeypatch)
+    sm = client.app.state.sessionmaker
+    old = datetime.now(UTC) - timedelta(days=40)
+
+    async def age() -> timedelta:
+        async with sm() as s:
+            p = await s.get(Project, pid)
+            assert p is not None
+            return datetime.now(UTC) - p.last_activity_at
+
+    async def make_old() -> None:
+        async with sm() as s:
+            await s.execute(update(Project).where(Project.id == pid).values(last_activity_at=old))
+            await s.commit()
+
+    await make_old()
+    assert (await client.patch(f"/api/projects/{pid}/words", json={"edits": [{"i": 0, "w": "Assalom"}]})).status_code == 200
+    assert await age() < timedelta(minutes=5)
+    await make_old()
+    op = next(o for o in (await client.get(f"/api/projects/{pid}")).json()["ops"] if o["kind"] == "title")
+    r = await client.patch(f"/api/projects/{pid}/ops/{op['op_id']}", json={"params": {"text": "REST"}})
+    assert r.status_code == 200, r.text
+    assert await age() < timedelta(minutes=5)
