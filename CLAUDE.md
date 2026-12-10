@@ -120,6 +120,7 @@ frontend/      Vite + React 18 + TS + react-router, plain CSS
   src/index.css    design tokens (black, #3F9CFB accent, Manrope: open font, Gilroy is licensed and kept out of git)
   src/api.ts       client for the backend (+ api.test.ts, Vitest)
   src/timeline.ts  Pro editor: API ops + timeline -> tracks in draft time (+ timeline.test.ts)
+  src/review.ts    Draft review list: to-review-first order, grouped small cuts, card -> player time (+ review.test.ts)
   src/store.tsx    project state shared by screens; a real project lives in the URL (`?p=<id>`) and reloads from the API, mock data only with no project; keep/undo rolls back if not saved
   src/screens/     Upload, Analyzing, Draft, Editor, Export
   e2e/             Playwright: real browser through the whole flow against the real backend

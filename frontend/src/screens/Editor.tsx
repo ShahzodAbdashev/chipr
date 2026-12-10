@@ -96,8 +96,7 @@ function LiveEditor({ id }: { id: string }) {
   const toggle = () => { const v = vid.current; if (v) v.paused ? void v.play() : v.pause() }
   const decide = (opId: string, v: 'keep' | 'undo') => {
     setSaveError('')
-    setDirty(true)
-    save([opId], dec[opId] === v ? undefined : v).catch((e: Error) => setSaveError(e.message))
+    save([opId], dec[opId] === v ? undefined : v).then(() => setDirty(true), (e: Error) => setSaveError(e.message))
   }
   const rerender = async () => {
     setRendering(true)
@@ -236,8 +235,8 @@ function LiveEditor({ id }: { id: string }) {
                   {selOp.mode === 'auto' ? 'Applied automatically' : 'Suggested, keep it to apply'} · {Math.round(selOp.confidence * 100)}% sure · source {mmss(selOp.start)}–{mmss(selOp.end)}
                 </span>
                 <div className="ed-chips">
-                  <button className={'btn btn--sm' + (selOp.decision === 'keep' ? ' btn--primary' : '')} onClick={() => decide(selOp.op_id, 'keep')}><Icon.Check width={14} height={14} strokeWidth={2.4} />Keep</button>
-                  <button className={'btn btn--sm' + (selOp.decision === 'undo' ? ' btn--primary' : '')} onClick={() => decide(selOp.op_id, 'undo')}><Icon.X width={14} height={14} strokeWidth={2.4} />Undo</button>
+                  <button aria-pressed={selOp.decision === 'keep'} className={'btn btn--sm' + (selOp.decision === 'keep' ? ' btn--primary' : '')} onClick={() => decide(selOp.op_id, 'keep')}><Icon.Check width={14} height={14} strokeWidth={2.4} />Keep</button>
+                  <button aria-pressed={selOp.decision === 'undo'} className={'btn btn--sm' + (selOp.decision === 'undo' ? ' btn--primary' : '')} onClick={() => decide(selOp.op_id, 'undo')}><Icon.X width={14} height={14} strokeWidth={2.4} />Undo</button>
                 </div>
               </div>}
             </div>
