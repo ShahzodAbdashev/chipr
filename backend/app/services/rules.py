@@ -4,6 +4,8 @@ Every op stays its own reviewable item: overlaps are resolved once, in timeline.
 import re
 from dataclasses import dataclass, field, replace
 
+from app.services.media import CAMERA
+
 # Pure vocal fillers, any length ("eeee", "э-э", "hmm", "ммм"): safe to cut automatically. Never a real word:
 # a lone "a"/"а"/"e" is a word in English, Russian and Uzbek, so vowels need two letters, and "a" three:
 # Uzbek "a-a" / "aa" means "no" (#56), so it is a WORD_FILLER below.
@@ -154,9 +156,69 @@ def moving_cuts(motion: list[float], words: list[dict], faces: list | None = Non
     return ops
 
 
+REFRAME = 5.0  # % of the width the picture ended up shifted after a camera move: the framing changed
+
+
+def _camera_runs(camera: list[list[float]], keep) -> list[list[int]]:
+    """Runs of consecutive seconds where the camera moved and keep(second) holds."""
+    out: list[list[int]] = []
+    for sec, c in enumerate(camera):
+        if c[0] > CAMERA and keep(sec):
+            if out and out[-1][-1] == sec - 1:
+                out[-1].append(sec)
+            else:
+                out.append([sec])
+    return out
+
+
+def camera_cuts(camera: list[list[float]], words: list[dict], ops: list[Op]) -> list[Op]:
+    """The whole picture moved (camera bumped, panned, reframed) while nobody speaks: propose a cut, surer the bigger
+    the move. A 'moving around' proposal it overlaps becomes this one (one card, the better reason); if automatic
+    cuts (a silent intro, a long pause) already remove all but 0.5 s of it, neither card is added."""
+    spoken = {s for w in words for s in range(int(w["start"]), int(w["end"]) + 1)}
+    autos: list[list[float]] = []  # automatic cuts, overlaps merged
+    for x, y in sorted((o.start, o.end) for o in ops if o.kind == "cut" and o.mode == "auto"):
+        if autos and x <= autos[-1][1]:
+            autos[-1][1] = max(autos[-1][1], y)
+        else:
+            autos.append([x, y])
+    out = list(ops)
+    for run in _camera_runs(camera, lambda s: s not in spoken):
+        a, b = float(run[0]), float(run[-1] + 1)
+        peak = max(camera[s][0] for s in run)
+        same = [o for o in out if o.signals.get("rule") == "motion" and o.start < b and a < o.end]
+        a, b = min([a, *(o.start for o in same)]), max([b, *(o.end for o in same)])
+        out = [o for o in out if o not in same]
+        if b - a - sum(max(0.0, min(b, y) - max(a, x)) for x, y in autos) < 0.5:
+            continue
+        conf = 0.85 if peak >= 4 * CAMERA else 0.75 if peak >= 2 * CAMERA else 0.65
+        out.append(Op("cut", a, b, f"Camera moved, no speech ({b - a:.0f} s)", conf, "proposed",
+                      signals={"rule": "camera", "seconds": len(run), "camera_max": peak}))
+    return out
+
+
+def reframes(camera: list[list[float]], words: list[dict]) -> list[float]:
+    """Seconds where the camera was moved during speech and the framing changed (the picture ended up shifted):
+    not cut (the words matter), told in the report."""
+    spoken = {s for w in words for s in range(int(w["start"]), int(w["end"]) + 1)}
+    return [float(run[0]) for run in _camera_runs(camera, lambda s: True)
+            if spoken & set(run) and abs(sum(camera[s][1] for s in run)) + abs(sum(camera[s][2] for s in run)) >= REFRAME]
+
+
+def stabilize_ops(shaky: list[list[float]], shake: list[float]) -> list[Op]:
+    """Shaky hand-held stretches: propose a stabilized render of just those parts (slight zoom hides the borders)."""
+    ops = []
+    for a, b in shaky:
+        peak = max(shake[int(a):int(b)], default=0.0)
+        ops.append(Op("stabilize", a, b, f"Stabilize shaky camera (it jumps {peak:.0f}% of the width per frame)", 0.7,
+                      "proposed", signals={"rule": "shake", "shake_max": peak}))
+    return ops
+
+
 def plan_rule_cuts(
     silences: list[tuple[float, float]], words: list[dict], duration: float, min_s: float, pad: float,
     motion: list[float] | None = None, events: list[dict] | None = None, faces: list | None = None,
+    picture: dict | None = None,
 ) -> list[Op]:
     """With a transcript, pauses come from word gaps; without one, from the audio's silences."""
     if words:
@@ -167,5 +229,6 @@ def plan_rule_cuts(
     if words:
         ops = snap_to_words(ops + event_cuts(events or []), words, min_s, pad) + filler_cuts(words)
         # without a transcript we can't tell "moving" from "talking while gesturing"
-        ops += moving_cuts(motion or [], words, faces)
+        ops = camera_cuts((picture or {}).get("camera", []), words, ops + moving_cuts(motion or [], words, faces))
+    ops += stabilize_ops((picture or {}).get("shaky", []), (picture or {}).get("shake", []))
     return sorted(drop_contained(ops), key=lambda o: o.start)

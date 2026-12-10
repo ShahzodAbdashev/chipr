@@ -96,6 +96,8 @@ def suggestions(audio: dict | None, picture: dict) -> list[dict]:
             for a, b in picture.get("blurry", [])[:3]]
     out += [{"at": a, "end": b, "text": f"{mmss(a)}–{mmss(b)} the camera shakes: use a tripod or rest the phone"}
             for a, b in picture.get("shaky", [])[:3]]
+    out += [{"at": a, "text": f"Camera was moved at {mmss(a)}, framing changed: keep it still while you talk"}
+            for a in picture.get("reframed", [])[:3]]
     return sorted(out, key=lambda x: x["at"])
 
 

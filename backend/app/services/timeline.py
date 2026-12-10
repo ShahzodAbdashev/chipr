@@ -29,6 +29,7 @@ class Seg:
     rate: float = 1.0
     zoom: float = 1.0
     fps: float = 0.0  # > 0: the render makes whole frames, so the output length is rounded to them too
+    stab: bool = False  # stabilize this piece (shaky camera)
 
     @property
     def out_len(self) -> float:
@@ -96,6 +97,7 @@ def build(ops: Sequence[OpLike], duration: float, overlay_kinds: frozenset[str] 
     cuts = _union([(max(0.0, o.start), min(duration, o.end)) for o in on if o.kind == "cut"])
     speeds = [(o.start, o.end, float(o.params.get("rate", 1.0))) for o in on if o.kind == "speed"]
     zooms = [(o.start, o.end, float(o.params.get("zoom", 1.0))) for o in on if o.kind in ("reframe", "emphasis")]
+    stabs = [(o.start, o.end, 1.0) for o in on if o.kind == "stabilize"]
 
     kept, t = [], 0.0
     for a, b in cuts:
@@ -105,7 +107,7 @@ def build(ops: Sequence[OpLike], duration: float, overlay_kinds: frozenset[str] 
     if t < duration:
         kept.append((t, duration))
 
-    marks = sorted({x for a, b, _ in speeds + zooms for x in (a, b)})
+    marks = sorted({x for a, b, _ in speeds + zooms + stabs for x in (a, b)})
     segs: list[Seg] = []
     for a, b in kept:
         cuts_at = [a] + [m for m in marks if a < m < b] + [b]
@@ -115,7 +117,7 @@ def build(ops: Sequence[OpLike], duration: float, overlay_kinds: frozenset[str] 
             mid = (x + y) / 2
             rate = max([r for s, e, r in speeds if s <= mid < e], default=1.0)
             zoom = max([z for s, e, z in zooms if s <= mid < e], default=1.0)
-            seg = Seg(x, y, min(2.0, max(1.0, rate)), min(1.5, max(1.0, zoom)), fps)
+            seg = Seg(x, y, min(2.0, max(1.0, rate)), min(1.5, max(1.0, zoom)), fps, any(s <= mid < e for s, e, _ in stabs))
             if seg.out_len > 0:
                 segs.append(seg)
 

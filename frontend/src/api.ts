@@ -170,6 +170,7 @@ const LABEL: Record<string, (o: ApiOp) => string> = {
   captions: () => 'Captions, spoken word highlighted',
   speed: (o) => `Speed up ${o.params.rate ?? 1.25}x`,
   reframe: (o) => `Fix framing · zoom ${o.params.zoom ?? 1}x`,
+  stabilize: () => 'Stabilize shaky camera',
   title: (o) => `Pop title · ${o.params.text ?? ''}`,
   term: (o) => `Term card · ${o.params.term ?? ''}`,
   steps: (o) => `Steps · ${o.params.heading ?? ''}: ${list(o.params.items)}`,
@@ -180,7 +181,7 @@ const LABEL: Record<string, (o: ApiOp) => string> = {
   recap: (o) => `Recap · ${list(o.params.points)}`,
   emphasis: (o) => `Emphasis zoom · ${list(o.params.words)}`,
 }
-const KIND: Record<string, Edit['kind']> = { voice: 'Sound', captions: 'Captions', cut: 'Cut', speed: 'Cut', reframe: 'Cut' }
+const KIND: Record<string, Edit['kind']> = { voice: 'Sound', captions: 'Captions', cut: 'Cut', speed: 'Cut', reframe: 'Cut', stabilize: 'Cut' }
 const WHOLE = new Set(['voice', 'captions'])
 
 // API op -> card shown on the review screen

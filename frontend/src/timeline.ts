@@ -12,7 +12,7 @@ export interface Track { id: string; name: string; kind: Kind; clips: Clip[] }
 
 export const active = (o: ApiOp) => o.decision === 'keep' || (o.mode === 'auto' && o.decision !== 'undo')
 
-const NOT_ANIM = new Set(['cut', 'speed', 'reframe', 'voice', 'captions'])
+const NOT_ANIM = new Set(['cut', 'speed', 'reframe', 'stabilize', 'voice', 'captions'])
 export const isAnim = (o: ApiOp) => !NOT_ANIM.has(o.kind)
 
 /** Source second -> output second. A cut is zero-length in the output, so anything inside it lands on the cut point. */
@@ -36,7 +36,7 @@ export function buildTracks(ops: ApiOp[], tl: ApiTimeline): Track[] {
       id: 'seg' + i, start: s.out_start, end: s.out_start + (s.end - s.start) / s.rate,
       label: `${mmss(s.start)}–${mmss(s.end)}${s.rate > 1 ? ` · ${s.rate}x` : ''}${s.zoom > 1 ? ` · zoom ${s.zoom}x` : ''}`,
     })) },
-    { id: 'E1', name: 'Cuts · speed', kind: 'cut', clips: ops.filter((o) => ['cut', 'speed', 'reframe'].includes(o.kind)).map(at) },
+    { id: 'E1', name: 'Cuts · speed', kind: 'cut', clips: ops.filter((o) => ['cut', 'speed', 'reframe', 'stabilize'].includes(o.kind)).map(at) },
   ]
   if (voice) tracks.push({ id: 'A1', name: 'Voice', kind: 'voice', clips: [{ id: voice.op_id, opId: voice.op_id, off: !active(voice), start: 0, end: tl.duration, label: active(voice) ? 'Voice · cleaned and leveled' : 'Voice · original' }] })
   return tracks

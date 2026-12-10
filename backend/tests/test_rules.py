@@ -140,3 +140,45 @@ def test_uzbek_aa_no_is_only_proposed():
         ("aa", "proposed", "filler_word"), ("aa", "proposed", "filler_word"), ("аа", "proposed", "filler_word"),
         ("aaa", "auto", "filler"), ("аааа", "auto", "filler")]
     assert not sound_filler("a-a")
+
+
+def test_camera_moved_without_speech_is_one_proposal():
+    """#84: camera moved while nobody speaks -> one 'Camera moved' card (it absorbs the 'moving around' one);
+    moved during speech -> no cut, a reframe note; inside the silent intro -> nothing new to review."""
+    from app.services.rules import reframes
+    still, bump = [0.0, 0.0, 0.0], [12.0, 9.0, 3.0]
+    camera = [still] * 10 + [bump, bump] + [still] * 8 + [[30.0, 8.0, 0.0]] + [still] * 9
+    words = [w("salom", 0.5, 1.0), w("do'stlar", 14.0, 15.0), w("bugun", 19.5, 21.5), w("dars", 29.0, 29.5)]
+    motion = [0.0] * 9 + [0.3] * 3 + [0.0] * 18
+    laugh = [{"w": "(laughter)", "start": 9.0, "end": 12.0}]  # kept sound: no pause cut there
+    ops = plan_rule_cuts([], words, 30.0, 0.8, 0.2, motion, laugh, picture={"camera": camera})
+    cams = [o for o in ops if o.signals.get("rule") in ("camera", "motion")]
+    assert [(o.start, o.end, o.why, o.confidence, o.mode) for o in cams] == [
+        (9.0, 12.0, "Camera moved, no speech (3 s)", 0.75, "proposed")]  # the motion stretch 9-12 merged in
+    assert reframes(camera, words) == [20.0]  # moved while talking at 00:20 and stayed shifted
+    # a silent intro or long pause (auto cuts) already removes it: nothing to add, and the motion card goes too
+    assert not [o for o in plan_rule_cuts([], words, 30.0, 0.8, 0.2, motion, picture={"camera": camera})
+                if o.signals.get("rule") in ("camera", "motion")]
+    intro = [bump, bump] + [still] * 3
+    assert not [o for o in plan_rule_cuts([], [w("salom", 4.2, 4.8)], 5.0, 0.8, 0.2, picture={"camera": intro})
+                if o.signals.get("rule") == "camera"]
+
+
+def test_reframe_note_only_when_the_framing_changed():
+    from app.services.rules import reframes
+    words = [w("gap", 0.0, 6.0)]
+    shifted = [[0.0, 0.0, 0.0], [12.0, 9.0, 3.0], [0.0, 0.0, 0.0]]
+    back = [[0.0, 0.0, 0.0], [12.0, 6.0, 0.0], [12.0, -6.0, 0.0]]  # bumped and put back
+    assert reframes(shifted, words) == [1.0]
+    assert reframes(back, words) == []
+    assert reframes(shifted, [w("x", 4.0, 5.0)]) == []  # nobody talking: a cut proposal instead
+
+
+def test_stabilize_proposed_only_on_shaky_stretches():
+    shake = [0.5] * 4 + [7.0, 9.4] + [6.0] * 14
+    st = [o for o in plan_rule_cuts([], [], 20.0, 0.8, 0.2, picture={"shaky": [[4.0, 9.0]], "shake": shake})
+          if o.kind == "stabilize"]
+    assert [(o.start, o.end, o.mode, o.agent) for o in st] == [(4.0, 9.0, "proposed", "cut")]
+    assert "9%" in st[0].why and st[0].signals == {"rule": "shake", "shake_max": 9.4}
+    assert not [o for o in plan_rule_cuts([], [], 20.0, 0.8, 0.2, picture={"shaky": [], "shake": [0.5] * 20})
+                if o.kind == "stabilize"]

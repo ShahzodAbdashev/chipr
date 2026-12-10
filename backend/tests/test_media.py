@@ -1,5 +1,6 @@
 """ffmpeg layer on generated media: measurements find what was planted, renders have the right length and sync."""
 import json
+import statistics
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,7 +9,7 @@ import httpx
 import pytest
 
 from app.config import Settings
-from app.services import llm, media, overlays, pipeline, quality, render, scribe, timeline
+from app.services import llm, media, overlays, pipeline, quality, render, rules, scribe, timeline
 
 FONTS = Settings().fonts_dir
 
@@ -210,6 +211,57 @@ async def test_shaky_camera_ignores_a_smooth_pan(tmp_path):
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=6",
                     "-vf", "crop=480:270:10+n*1.2:40", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src)], check=True)
     assert (await media.visual_signals(src))[1]["shaky"] == []
+
+
+# camera cases on a still textured background (testsrc2 itself animates): x/y of a 560x314 window of a 640x360 frame
+CAMERA_CLIPS = {
+    "steady": ("crop=560:314:40:22", False),
+    "bump": ("crop=560:314:'40+50*clip((t-2)/0.4,0,1)':'22+20*clip((t-2)/0.4,0,1)'", True),  # moved, then stays
+    "pan": ("crop=480:270:10+n*1.2:40", True),
+    "zoom": ("scale=w='2*trunc(320*(1+0.4*clip((t-2)/0.6,0,1)))':h=-2:eval=frame,crop=560:314", True),
+    # hand-held: 3-6 Hz wobble of 10-25 px
+    "shake": ("crop=560:314:'40+16*sin(t*2*PI*3)+10*sin(t*2*PI*5.3+1)':'22+12*sin(t*2*PI*3.7+2)+6*sin(t*2*PI*6.1)'", True),
+    # a person-sized block walking back and forth in front of a still camera
+    "person": ("crop=560:314:40:22[b];color=c=0x996644:size=140x220:rate=25:duration=6[p];"
+               "[b][p]overlay=x='60+300*abs(sin(t*1.3))':y='60+20*sin(t*3)'", False),
+}
+
+
+def gen_camera_video(tmp: Path, name: str) -> Path:
+    bg, src = tmp / "bg.png", tmp / f"{name}.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360", "-frames:v", "1", str(bg)],
+                   check=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", "25", "-t", "6", "-i", str(bg),
+                    "-filter_complex", f"[0:v]{CAMERA_CLIPS[name][0]}", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src)],
+                   check=True)
+    return src
+
+
+@pytest.mark.parametrize("name", CAMERA_CLIPS)
+async def test_camera_movement_found_only_when_the_whole_picture_moves(tmp_path, name):
+    """#84: camera bumped, panned, zoomed or shaken = camera moved; a person walking in front of it is not."""
+    pic = (await media.visual_signals(gen_camera_video(tmp_path, name)))[1]
+    assert bool(pic["camera_moved"]) is CAMERA_CLIPS[name][1], pic["camera"]
+    if name == "bump":
+        assert pic["camera_moved"] == [[2.0, 3.0]]
+        assert rules.reframes(pic["camera"], [{"w": "gap", "start": 1.5, "end": 3.5}]) == [2.0]  # framing changed
+    assert bool(pic["shaky"]) is (name == "shake")
+
+
+async def test_stabilized_piece_keeps_its_frames_and_shakes_less(tmp_path):
+    """#84: a kept stabilize op runs vidstab on its piece only; same frame count, much less shake."""
+    src = gen_camera_video(tmp_path, "shake")
+    before = (await media.visual_signals(src))[1]["shake"]
+    stab = SimpleNamespace(kind="stabilize", start=1.0, end=5.0, mode="proposed", decision="keep", params={})
+    tl = timeline.build([stab], 6, fps=25)
+    assert [s.stab for s in tl.segs] == [False, True, False]
+    dst = tmp_path / "out.mp4"
+    await render.render(tl, [], src, None, dst, 560, 314, "25", FONTS)
+    frames = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v", "-show_entries",
+                             "stream=nb_read_frames", "-of", "csv=p=0", str(dst)], check=True, capture_output=True, text=True)
+    assert int(frames.stdout) == 150
+    after = (await media.visual_signals(dst))[1]["shake"]
+    assert statistics.mean(after[1:5]) < 0.5 * statistics.mean(before[1:5]), (before, after)
 
 
 async def test_render_refuses_everything_cut(tmp_path):

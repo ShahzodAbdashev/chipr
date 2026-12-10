@@ -81,6 +81,13 @@ async def _piece(seg: Seg, box: tuple[float, float, float, float], video: Path, 
     out_d = frames / float(Fraction(fps))
     samples = round(out_d * 48000)
     crop = f"crop=iw*{fw:.4f}:ih*{fh:.4f}:iw*{x:.4f}:ih*{y:.4f}," if fw < 0.999 or fh < 0.999 else ""
+    src_in = [*SAFE_INPUT, "-ss", f"{seg.start:.3f}", "-t", f"{d:.3f}", "-i", str(video)]
+    if seg.stab:  # two passes on this piece only: measure the camera's motion, then smooth it out (#84)
+        trf = dst.with_suffix(".trf")
+        # ponytail: detect at full resolution (the transforms are in its pixels); slow on long 4K stretches
+        await _run("ffmpeg", "-y", "-v", "error", *src_in, "-vf", f"vidstabdetect=shakiness=8:result={trf}", "-f", "null", "-")
+        # optzoom=1: the smallest still zoom that hides the moved borders
+        crop = f"vidstabtransform=input={trf}:smoothing=10:optzoom=1," + crop
     vf = crop + f"scale={w}:{h},setsar=1,setpts=(PTS-STARTPTS)/{seg.rate},fps={fps},tpad=stop_mode=clone:stop=2,trim=end_frame={frames}"
     af = ["asetpts=PTS-STARTPTS"] + ([f"atempo={seg.rate}"] if seg.rate != 1.0 else [])
     if fade_in:
@@ -91,7 +98,7 @@ async def _piece(seg: Seg, box: tuple[float, float, float, float], video: Path, 
     a_in = ["-ss", f"{seg.start:.3f}", "-t", f"{d:.3f}", "-i", str(audio)] if audio else \
         ["-f", "lavfi", "-t", f"{d:.3f}", "-i", "anullsrc=r=48000:cl=mono"]
     # the source was probed at upload; the whitelist again here in case a file changed since (defense in depth, #66)
-    await _run("ffmpeg", "-y", "-v", "error", *SAFE_INPUT, "-ss", f"{seg.start:.3f}", "-t", f"{d:.3f}", "-i", str(video), *a_in,
+    await _run("ffmpeg", "-y", "-v", "error", *src_in, *a_in,
                "-filter_complex", f"[0:v]{vf}[v];[1:a]{','.join(af)}[a]",
                "-map", "[v]", "-map", "[a]",
                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p",

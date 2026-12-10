@@ -171,26 +171,50 @@ def runs(flags: list[bool], min_s: int = 3, gap: int = 2) -> list[list[float]]:
 # SHAKE (% of the width per frame at 10 fps) from synthetic clips: tripod <1.2, 3 px jitter 1.5, smooth pan 2,
 # 20 px hand-held shake 7; a real talking head 0. Tune all three on the Uzbek test set (#6).
 DARK_Y, BLUR, SHAKE = 60, 8.0, 4.0
+# CAMERA (% of the width the whole picture moves per second, #84), synthetic clips on a still background: tripod 0,
+# person-sized block walking across 0-3, smooth pan 6-12, 50 px bump 12, zoom-in 42, hand-held shake 45-75; the
+# 98 s seed (person walks in, touches the camera, camera never moves) 0, one second at 4.2. Tune on #6.
+CAMERA = 5.0
 
 
-def parse_shake(trf: str, width: int = 320, fps: int = 10) -> list[float]:
-    """vidstabdetect's local motions -> camera shake per second. The median local motion of a frame is the
-    whole picture's motion; shake = how much that changes from frame to frame, as % of the width. A pan moves
-    steadily (low), a hand-held camera jitters (high), a person moving in front of a still camera barely moves
-    the median."""
-    v: list[tuple[float, float]] = []
+def global_motion(trf: str) -> list[tuple[float, float, float]]:
+    """vidstabdetect's local motions -> per frame: the whole picture's motion (median dx, dy, px) and how much the
+    local motions disagree with it (median distance, px: zoom or rotation). A person moving in front of a still
+    camera moves less than half the fields, so neither median follows them."""
+    out = []
     for line in trf.splitlines():
         if line.startswith("Frame"):
             lm = [(int(a), int(b)) for a, b in re.findall(r"\(LM (-?\d+) (-?\d+)", line)]
-            v.append((statistics.median(a for a, _ in lm), statistics.median(b for _, b in lm)) if lm else (0.0, 0.0))
+            if not lm:
+                out.append((0.0, 0.0, 0.0))
+                continue
+            mx, my = statistics.median(a for a, _ in lm), statistics.median(b for _, b in lm)
+            out.append((mx, my, statistics.median(abs(a - mx) + abs(b - my) for a, b in lm)))
+    return out
+
+
+def parse_shake(trf: str, width: int = 320, fps: int = 10) -> list[float]:
+    """Camera shake per second: how much the whole picture's motion changes from frame to frame, as % of the
+    width. A pan moves steadily (low), a hand-held camera jitters (high)."""
+    v = global_motion(trf)
     jerk = [abs(a[0] - b[0]) + abs(a[1] - b[1]) for a, b in itertools.pairwise(v)]
     return [round(statistics.mean(jerk[i:i + fps]) / width * 100, 2) for i in range(0, len(jerk), fps)]
+
+
+def parse_camera(trf: str, width: int = 320, fps: int = 10) -> list[list[float]]:
+    """Camera movement per second, % of the width: [moved, net dx, net dy]. moved = how far the whole picture
+    travelled (shift + zoom/rotation); net dx/dy = where it ended up (a bump that stays = the framing changed)."""
+    v = global_motion(trf)
+    pct = 100 / width
+    return [[round(sum(abs(x) + abs(y) + z for x, y, z in v[i:i + fps]) * pct, 2),
+             round(sum(x for x, _, _ in v[i:i + fps]) * pct, 2), round(sum(y for _, y, _ in v[i:i + fps]) * pct, 2)]
+            for i in range(0, len(v), fps)]
 
 
 async def visual_signals(proxy: Path) -> tuple[list[float], dict]:
     """One decode: at 2 frames/s motion per second and the picture: average brightness (0-255) and blur
     (ffmpeg blurdetect at up to 640 px wide; higher = softer), plus dark and blurry stretches; at 10 frames/s
-    camera shake (vidstabdetect at 320 px) and shaky stretches."""
+    global motion (vidstabdetect at 320 px): camera shake and camera movement per second, and their stretches."""
     with tempfile.TemporaryDirectory() as tmp:
         trf = Path(tmp) / "shake.trf"
         out, _ = await _run(
@@ -199,14 +223,16 @@ async def visual_signals(proxy: Path) -> tuple[list[float], dict]:
             f"metadata=print:file=-[m];[b]fps=10,scale=320:-2,vidstabdetect=result={trf}[s]",
             "-map", "[m]", "-f", "null", "-", "-map", "[s]", "-f", "null", "-",
         )
-        shake = parse_shake(trf.read_text()) if trf.is_file() else []
+        text = trf.read_text() if trf.is_file() else ""
+    shake, camera = parse_shake(text), parse_camera(text)
     y, blur = per_sec_mean(out, "signalstats.YAVG"), per_sec_mean(out, "blur")
     seen = [b for b in blur if b is not None]
     return parse_motion(out), {
         "brightness": parse_brightness(out), "blur": round(sum(seen) / len(seen), 2) if seen else None,
         "dark": runs([v is not None and v < DARK_Y for v in y]),
         "blurry": runs([v is not None and v > BLUR for v in blur]),
-        "shaky": runs([v > SHAKE for v in shake]),
+        "shake": shake, "shaky": runs([v > SHAKE for v in shake]),
+        "camera": camera, "camera_moved": runs([c[0] > CAMERA for c in camera], min_s=1, gap=1),
     }
 
 
