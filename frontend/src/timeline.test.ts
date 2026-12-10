@@ -64,6 +64,12 @@ describe('buildTracks', () => {
     expect(track('Voice').clips[0]).toMatchObject({ start: 0, end: 7, label: 'Voice · cleaned and leveled' })
   })
 
+  it('stabilize sits on the cuts track, not with the animations (#84)', () => {
+    const t = buildTracks([op({ op_id: 'st', kind: 'stabilize', start: 8, end: 10, mode: 'proposed' })], tl)
+    expect(t.find((x) => x.name === 'Cuts · speed')!.clips[0]).toMatchObject({ label: 'Stabilize shaky camera', off: true })
+    expect(t.find((x) => x.name === 'Animations')!.clips).toEqual([])
+  })
+
   it('no voice op, no voice track', () => {
     expect(buildTracks([], tl).map((t) => t.name)).toEqual(['Captions', 'Animations', 'Video', 'Cuts · speed'])
   })

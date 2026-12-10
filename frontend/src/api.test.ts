@@ -39,7 +39,7 @@ describe('toEdit', () => {
   })
 
   it('every template has a label', () => {
-    for (const kind of ['title', 'term', 'steps', 'compare', 'number', 'flow', 'note', 'recap', 'emphasis', 'speed', 'reframe'])
+    for (const kind of ['title', 'term', 'steps', 'compare', 'number', 'flow', 'note', 'recap', 'emphasis', 'speed', 'reframe', 'stabilize'])
       expect(toEdit(op({ kind, why: 'WHY' })).title).not.toBe('WHY')
   })
 })

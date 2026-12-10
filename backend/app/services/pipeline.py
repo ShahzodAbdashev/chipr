@@ -258,7 +258,8 @@ async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], s
             (d / "faces.json").write_text(json.dumps(faces))
             await emit("cut", "working", 50, "Finding pauses, filler words and moving-around parts")
             cuts = rules.plan_rule_cuts(silences, words, dur, settings.min_pause_s, settings.pause_pad_s, motion, events,
-                                         faces)
+                                         faces, picture)
+            picture["reframed"] = rules.reframes(picture["camera"], words)  # camera moved while talking: a note (#84)
             await emit("cut", "done", 100, f"{len(cuts)} rule cuts")
 
             # 5b · Claude: cleanup, then enhance + report on what is left

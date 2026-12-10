@@ -258,6 +258,8 @@ def test_measured_problems_become_timed_suggestions_and_issues():
     shaky = {"shaky": [[40.0, 52.0]]}  # #67: hand-held stretches
     assert quality.video_score({"width": 1280, "height": 720}, shaky) == (90, ["shaky camera at 00:40–00:52"])
     assert quality.suggestions(None, shaky)[0]["text"].startswith("00:40–00:52 the camera shakes")
+    assert quality.suggestions(None, {"reframed": [75.0]}) == [  # #84: camera moved while talking
+        {"at": 75.0, "text": "Camera was moved at 01:15, framing changed: keep it still while you talk"}]
 
 
 def test_recommended_length_per_platform_and_parts_for_long_lessons():
