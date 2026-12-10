@@ -152,7 +152,11 @@ def apply_verdicts(answer: dict, ops: list[Op]) -> list[Op]:
     return [o for o in ops if id(o) not in drop]
 
 
-def cleanup_ops(answer: dict, words: list[dict]) -> list[Op]:
+MAX_AUTO_CUT_S = 20.0    # one longer AI cut is only proposed
+MAX_AUTO_CUT_SHARE = 0.3  # AI auto cuts together remove at most 30% of the video, the rest is proposed
+
+
+def cleanup_ops(answer: dict, words: list[dict], duration: float) -> list[Op]:
     n, ops = len(words), []
     for e in answer.get("edits", []) if isinstance(answer.get("edits"), list) else []:
         if not isinstance(e, dict) or e.get("kind") not in ("cut", "speed", "reframe"):
@@ -177,6 +181,13 @@ def cleanup_ops(answer: dict, words: list[dict]) -> list[Op]:
         mode = "auto" if kind == "cut" and conf >= 0.85 else "proposed"
         ops.append(Op(kind, a, b, times(str(e.get("why", "")), words)[:200], conf, mode, "cut", params,
                       {"source": "claude", "stage": "cleanup", "reason": str(e.get("reason", ""))[:20], "words": [i, j]}))
+    # most confident first; a too long cut, or one past the total budget, goes back to the user
+    budget = MAX_AUTO_CUT_SHARE * duration
+    for o in sorted((o for o in ops if o.mode == "auto"), key=lambda o: -o.confidence):
+        if o.end - o.start > min(MAX_AUTO_CUT_S, budget):
+            o.mode, o.why = "proposed", o.why + " · long cut, check it"
+        else:
+            budget -= o.end - o.start
     return ops
 
 

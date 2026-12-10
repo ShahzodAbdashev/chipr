@@ -1,6 +1,7 @@
 import asyncio
 import json
 import uuid
+from fractions import Fraction
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Annotated
@@ -111,7 +112,7 @@ async def get_timeline(project_id: str, s: Session, cfg: Cfg) -> dict:
         raise HTTPException(404, "Project not found")
     if p.duration is None:
         raise HTTPException(409, "The video is still being analyzed")
-    tl = timeline.build(p.ops, p.duration, pipeline.OVERLAY_KINDS)
+    tl = timeline.build(p.ops, p.duration, pipeline.OVERLAY_KINDS, float(Fraction(pipeline.frame_rate(p.meta))))  # same frames as the render
     segs, t = [], 0.0
     for g in tl.segs:
         segs.append({"start": g.start, "end": g.end, "rate": g.rate, "zoom": g.zoom, "out_start": round(t, 3)})

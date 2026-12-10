@@ -119,7 +119,7 @@ async def test_ai_path_with_fake_scribe_and_claude(client, sample_video, monkeyp
         ["Salom", "eee", "bugun", "bugun", "REST", "API", "yozamiz", "birinchi"])]
 
     async def fake_transcribe(*_):
-        return {"language": "uzb", "text": "", "words": words, "events": [{"w": "(cough)", "start": 3.05, "end": 3.2}]}
+        return {"language": "uzb", "text": "", "words": words, "events": [{"w": "(cough)", "start": 3.95, "end": 4.2}]}
 
     prompts = []
 

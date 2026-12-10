@@ -27,10 +27,12 @@ class Seg:
     end: float
     rate: float = 1.0
     zoom: float = 1.0
+    fps: float = 0.0  # > 0: the render makes whole frames, so the output length is rounded to them too
 
     @property
     def out_len(self) -> float:
-        return (self.end - self.start) / self.rate
+        d = (self.end - self.start) / self.rate
+        return round(d * self.fps) / self.fps if self.fps else d
 
 
 @dataclass
@@ -55,7 +57,7 @@ class Timeline:
                     return acc
                 return prev_end
             if t < s.end:
-                return acc + (t - s.start) / s.rate
+                return acc + min((t - s.start) / s.rate, s.out_len)
             acc += s.out_len
             prev_end = acc
         return prev_end if snap == "prev" else None
@@ -78,7 +80,8 @@ def _union(ranges: list[tuple[float, float]]) -> list[tuple[float, float]]:
     return out
 
 
-def build(ops: list[OpLike], duration: float, overlay_kinds: frozenset[str] = frozenset()) -> Timeline:
+def build(ops: list[OpLike], duration: float, overlay_kinds: frozenset[str] = frozenset(), fps: float = 0.0) -> Timeline:
+    """fps: the frame rate the render will use. Each piece is whole frames there, so output times count them the same way."""
     on = [o for o in ops if active(o)]
     cuts = _union([(max(0.0, o.start), min(duration, o.end)) for o in on if o.kind == "cut"])
     speeds = [(o.start, o.end, float(o.params.get("rate", 1.0))) for o in on if o.kind == "speed"]
@@ -102,7 +105,9 @@ def build(ops: list[OpLike], duration: float, overlay_kinds: frozenset[str] = fr
             mid = (x + y) / 2
             rate = max([r for s, e, r in speeds if s <= mid < e], default=1.0)
             zoom = max([z for s, e, z in zooms if s <= mid < e], default=1.0)
-            segs.append(Seg(x, y, min(2.0, max(1.0, rate)), min(1.5, max(1.0, zoom))))
+            seg = Seg(x, y, min(2.0, max(1.0, rate)), min(1.5, max(1.0, zoom)), fps)
+            if seg.out_len > 0:
+                segs.append(seg)
 
     voice = next((o.params for o in on if o.kind == "voice"), None)
     return Timeline(

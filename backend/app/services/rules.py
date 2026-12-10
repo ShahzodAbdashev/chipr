@@ -2,7 +2,7 @@
 
 Every op stays its own reviewable item: overlaps are resolved once, in timeline.compile."""
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 # Pure vocal fillers: safe to cut automatically.
 SOUND_FILLERS = {"eee", "ee", "eh", "ehh", "ehm", "em", "mmm", "mm", "umm", "um", "uh", "uhm", "aaa", "aa", "ээ", "эээ", "ммм", "мм"}
@@ -74,27 +74,26 @@ def pause_cuts(silences: list[tuple[float, float]], duration: float, min_s: floa
     return ops
 
 
-def snap_to_words(ops: list[Op], words: list[dict]) -> list[Op]:
-    """Never cut into a real word: shrink pause cuts to word edges, drop them if a word sits inside."""
-    speech = [w for w in words if norm(w["w"]) not in SOUND_FILLERS | WORD_FILLERS]
+def snap_to_words(ops: list[Op], words: list[dict], min_s: float, pad: float) -> list[Op]:
+    """Never cut into a word. The silence detector misses quiet words, so a pause cut is split around every real word
+    (only filler sounds may go), keeping pad seconds from each; a piece stays if its gap is a long pause on its own.
+    Event cuts (coughs) shrink out of the words they overlap."""
+    speech = [(w["start"], w["end"]) for w in words if norm(w["w"]) not in SOUND_FILLERS]
     out = []
     for op in ops:
-        if op.signals.get("rule") != "pause":
+        rule = op.signals.get("rule")
+        if rule not in ("pause", "event"):
             out.append(op)
             continue
-        start, end, keep = op.start, op.end, True
-        for w in speech:
-            if w["start"] < end and w["end"] > start:
-                if w["start"] <= start:
-                    start = w["end"]
-                elif w["end"] >= end:
-                    end = w["start"]
-                else:
-                    keep = False  # someone is speaking inside the "silence": not a pause
-                    break
-        if keep and end - start > 0.15:
-            op.start, op.end = start, end
-            out.append(op)
+        p = pad if rule == "pause" else 0.0
+        pieces = [(op.start, op.end)]
+        for ws, we in speech:
+            pieces = [(x, y) for s, e in pieces for x, y in ((s, min(e, ws - p)), (max(s, we + p), e)) if y > x]
+        if rule == "event":
+            pieces = [max(pieces, key=lambda r: r[1] - r[0])] if pieces else []
+        for x, y in pieces:
+            if y - x >= (0.1 if rule == "event" else max(0.15, min_s - 2 * pad)):
+                out.append(replace(op, start=x, end=y, signals=dict(op.signals)))
     return out
 
 
@@ -132,7 +131,7 @@ def plan_rule_cuts(
 ) -> list[Op]:
     ops = pause_cuts(silences, duration, min_s, pad)
     if words:
-        ops = snap_to_words(ops, words) + filler_cuts(words) + event_cuts(events or [])
+        ops = snap_to_words(ops + event_cuts(events or []), words, min_s, pad) + filler_cuts(words)
         # without a transcript we can't tell "moving" from "talking while gesturing"
         ops += moving_cuts(motion or [], words, faces)
     return sorted(drop_contained(ops), key=lambda o: o.start)

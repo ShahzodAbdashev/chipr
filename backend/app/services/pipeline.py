@@ -7,6 +7,7 @@ import asyncio
 import hashlib
 import json
 import logging
+from fractions import Fraction
 import re
 from pathlib import Path
 
@@ -37,6 +38,12 @@ def project_dir(settings: Settings, project_id: str) -> Path:
     if not PROJECT_ID.fullmatch(project_id):  # never let an id walk out of the projects folder (#22)
         raise ValueError(f"bad project id: {project_id!r}")
     return settings.data_dir / "projects" / project_id
+
+
+def frame_rate(meta: dict | None) -> str:
+    """The fps the render uses (ffprobe's r_frame_rate, 25 when unknown)."""
+    fps = (meta or {}).get("fps")
+    return fps if fps not in (None, "0/0") else "25"
 
 
 async def recover(sm: async_sessionmaker[AsyncSession]) -> None:
@@ -179,7 +186,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                 try:
                     ans = await llm.ask_json(planner.cleanup_prompt(words, motion, cuts, dur), settings)
                     cuts = planner.apply_verdicts(ans, cuts)
-                    ai = planner.cleanup_ops(ans, words)
+                    ai = planner.cleanup_ops(ans, words, dur)
                     notes = planner.cleanup_notes(ans, words)
                     summary = str(ans.get("summary", ""))[:300]
                     cuts = sorted(cuts + ai, key=lambda o: o.start)
@@ -245,12 +252,12 @@ async def render_project(s: AsyncSession, p: Project, settings: Settings, which:
         await s.commit()
         try:
             assert p.meta is not None and p.duration is not None
-            tl = timeline.build(p.ops, p.duration, OVERLAY_KINDS)
+            fps = frame_rate(p.meta)
+            tl = timeline.build(p.ops, p.duration, OVERLAY_KINDS, float(Fraction(fps)))
             audio = d / ("clean.wav" if tl.voice and (d / "clean.wav").is_file() else "audio48k.wav")
             measured = next((o.signals.get("audio", {}) for o in p.ops if o.kind == "voice"), {})
             if measured.get("lufs", 0) < -60:  # muted mic: treat as no sound
                 audio = d / "missing"
-            fps = p.meta.get("fps") if p.meta.get("fps") not in (None, "0/0") else "25"
             dur = await render.render(tl, load_words(d), d / src, audio if audio.is_file() else None, d / out,
                                       p.meta["width"], p.meta["height"], fps, settings.fonts_dir, max_h, crf,
                                       load_faces(d), aspect)

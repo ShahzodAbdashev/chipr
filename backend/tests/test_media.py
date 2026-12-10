@@ -19,8 +19,8 @@ def gen_audio(path: Path, expr: str, seconds: float = 4.0) -> Path:
     return path
 
 
-def gen_video(path: Path, seconds: float = 4.0) -> Path:
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size=320x180:rate=25:duration={seconds}",
+def gen_video(path: Path, seconds: float = 4.0, rate: str = "25") -> Path:
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size=320x180:rate={rate}:duration={seconds}",
                     "-f", "lavfi", "-i", f"sine=f=300:d={seconds}", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-shortest", str(path)], check=True)
     return path
@@ -30,6 +30,13 @@ def probe_durations(path: Path) -> dict[str, float]:
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", str(path)],
                          check=True, capture_output=True, text=True).stdout
     return {s["codec_type"]: float(s["duration"]) for s in json.loads(out)["streams"]}
+
+
+def decoded_audio_s(path: Path) -> float:
+    """Real audio length: the container's AAC duration includes encoder padding."""
+    pcm = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a", "-ac", "1", "-f", "s16le", "-"],
+                         check=True, capture_output=True).stdout
+    return len(pcm) / 2 / 48000
 
 
 # A tone for 0-2 s ("speech"), then a quiet 2-4 s pause holding the planted problem.
@@ -90,6 +97,20 @@ async def test_render_cuts_speed_zoom_stay_in_sync(tmp_path):
     assert dur == pytest.approx(4.0)  # 1 + 1 + 2/2 + 1
     d = probe_durations(dst)
     assert d["video"] == pytest.approx(4.0, abs=0.08) and d["audio"] == pytest.approx(d["video"], abs=0.05)
+
+
+async def test_render_many_off_frame_cuts_keeps_timeline_length(tmp_path):
+    # issue #17: every piece is whole frames; the timeline (captions, editor) must count the same frames
+    fps = "30000/1001"
+    video = gen_video(tmp_path / "v.mp4", 20, fps)
+    audio = gen_audio(tmp_path / "a.wav", "0.3*sin(2*PI*220*t)", 20)
+    ops = [op("cut", i * 0.5 + 0.213, i * 0.5 + 0.351) for i in range(39)] + [op("speed", 10.05, 14.1, rate=1.25)]
+    tl = timeline.build(ops, 20, fps=30000 / 1001)
+    dst = tmp_path / "out.mp4"
+    dur = await render.render(tl, [], video, audio, dst, 320, 180, fps, FONTS)
+    frame = 1001 / 30000
+    assert probe_durations(dst)["video"] == pytest.approx(dur, abs=frame)  # was 0.28 s longer at 59 cuts / 60 s
+    assert decoded_audio_s(dst) == pytest.approx(dur, abs=frame)
 
 
 async def test_render_without_audio_track(tmp_path):

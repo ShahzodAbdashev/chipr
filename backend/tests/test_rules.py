@@ -28,6 +28,24 @@ def test_fillers_auto_vs_proposed_and_never_cut_words():
     assert ending.start >= 1.9
 
 
+def test_pause_cuts_never_contain_words_and_keep_padding():
+    # issue #15: silencedetect calls 4.1-7.4 silent, but a quiet "mana" is spoken at 5-5.4
+    words = [w("salom", 3, 4), w("mana", 5, 5.4), w("bu", 7.5, 7.8), w("dars", 7.9, 8.4)]
+    ops = plan_rule_cuts([(4.1, 7.4)], words, 10.0, 0.8, 0.2)
+    pauses = [(round(o.start, 2), round(o.end, 2)) for o in ops if o.signals["rule"] == "pause"]
+    assert pauses == [(4.3, 4.8), (5.6, 7.2)]  # split around "mana", 200 ms from every word
+    assert any(o.signals["rule"] == "filler_word" for o in ops)  # "mana" stays a reviewable proposal
+    # silence edges right next to words: the cut still keeps 200 ms on both sides
+    ops = plan_rule_cuts([(5.3, 7.6)], words, 10.0, 0.8, 0.2)
+    assert [(round(o.start, 2), round(o.end, 2)) for o in ops if o.signals["rule"] == "pause"] == [(5.6, 7.3)]
+
+
+def test_event_cuts_snap_out_of_words():
+    words = [w("salom", 0.0, 1.4), w("dars", 2.0, 2.5)]
+    ops = plan_rule_cuts([], words, 3.0, 0.8, 0.2, events=[{"w": "(cough)", "start": 1.2, "end": 1.9}])
+    assert [(o.start, o.end) for o in ops if o.signals["rule"] == "event"] == [(1.4, 1.9)]
+
+
 def test_parse_silences_open_ended():
     err = "silence_start: 0\nsilence_end: 2.01 | silence_duration: 2.01\nsilence_start: 5.5\n"
     assert parse_silences(err, 8.0) == [(0.0, 2.01), (5.5, 8.0)]
