@@ -72,6 +72,10 @@ async def test_upload_runs_pipeline_and_makes_cuts(client, sample_video):
     assert "audio" in p["report"]["quality"]
     assert duration_of(client.app, pid, "draft.mp4") == pytest.approx(2.4, abs=0.15)
 
+    tl = (await client.get(f"/api/projects/{pid}/timeline")).json()  # the kept tone, in output time
+    assert len(tl["segs"]) == 1 and tl["segs"][0]["out_start"] == 0 and 1.7 < tl["segs"][0]["start"] < 1.9
+    assert tl["duration"] == pytest.approx(2.4, abs=0.15) and tl["lines"] == []
+
     ev = await client.get(f"/api/projects/{pid}/events")
     assert "Draft 1 ready" in ev.text and "event: end" in ev.text
 
@@ -84,6 +88,7 @@ async def test_upload_runs_pipeline_and_makes_cuts(client, sample_video):
     p = (await client.get(f"/api/projects/{pid}")).json()
     assert p["renders"]["draft"]["version"] == 2
     assert p["renders"]["draft"]["duration"] == pytest.approx(4.2, abs=0.15)
+    assert (await client.get(f"/api/projects/{pid}/timeline")).json()["duration"] == pytest.approx(4.2, abs=0.15)
     assert (await client.get(f"/api/projects/{pid}/media/draft.mp4")).status_code == 200
     assert (await client.get(f"/api/projects/{pid}/media/proxy.mp4")).status_code == 200
     assert (await client.get(f"/api/projects/{pid}/media/source")).status_code == 404  # original is never served
@@ -138,6 +143,8 @@ async def test_ai_path_with_fake_scribe_and_claude(client, sample_video, monkeyp
     assert ai_cut["mode"] == "auto" and words[1]["end"] <= ai_cut["start"] and ai_cut["end"] <= words[3]["start"]
     assert any("(cough)" in o["why"] for o in by_kind["cut"])
     assert by_kind["title"][0]["mode"] == "proposed"
+    lines = (await client.get(f"/api/projects/{pid}/timeline")).json()["lines"]
+    assert lines and "eee" not in " ".join(x["text"] for x in lines)  # filler is cut, not captioned
     assert "0:Salom" in prompts[0] and "2:bugun" not in prompts[1]  # enhance sees the cleaned transcript
     assert p["report"]["notes"][0]["type"] == "forgot" and p["report"]["topic"] == "REST API"
     assert p["renders"]["draft"]["state"] == "ready"
@@ -177,6 +184,7 @@ async def test_api_errors_and_decision_log(client, sample_video):
 
     assert (await client.get("/api/projects/nope")).status_code == 404
     assert (await client.get("/api/projects/nope/events")).status_code == 404
+    assert (await client.get("/api/projects/nope/timeline")).status_code == 404
     with sample_video.open("rb") as f:
         pid = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()["id"]
     assert (await client.post(f"/api/projects/{pid}/render/gif")).status_code == 404
