@@ -24,7 +24,7 @@ export interface Report {
   notes?: { t: number; type: string; text: string }[]
   quality?: { overall: number; audio?: { score: number; issues: string[] }; video: { score: number; issues: string[] } }
   length?: { raw: number; draft: number; saved: number; recommended?: number; why?: string; parts?: { start: number; end: number; title: string }[] }
-  cost?: { usd: number; steps: Record<string, { usd: number; input_tokens?: number; output_tokens?: number; audio_s?: number }> }
+  cost?: { usd: number; total_usd?: number; runs?: number; steps: Record<string, { usd: number; input_tokens?: number; output_tokens?: number; audio_s?: number }> }
 }
 export interface ApiProject {
   id: string; filename: string; status: string; duration: number | null

@@ -3,16 +3,20 @@ import json
 import re
 import shutil
 import time
+import unicodedata
 import uuid
 from collections.abc import AsyncIterator
 from fractions import Fraction
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
+from python_multipart.exceptions import MultipartParseError
+from python_multipart.multipart import MultipartParser, parse_options_header
+from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.datastructures import UploadFile as StarletteUpload
 
 from app import repo
 from app.config import Settings
@@ -49,25 +53,76 @@ def _gb(n: int) -> str:
     return f"{n / 1024**3:g} GB"
 
 
-async def _save_upload(file: object, cfg: Settings, too_big: str) -> tuple[str, str]:
-    """Copy the upload to a new project folder and check it is a video we can edit. Nothing is left on failure."""
-    if not isinstance(file, StarletteUpload):
-        raise HTTPException(422, "Send the video as the form field 'file'")
-    name = Path(file.filename or "video").name
-    if Path(name).suffix.lower() not in VIDEO_EXT and not (file.content_type or "").startswith("video/"):
-        raise HTTPException(415, "Upload an MP4, MOV or WEBM video")
+NO_FILE = "Send the video as the form field 'file'"
+
+
+async def _receive(request: Request, dst: Path, limit: int, too_big: str) -> tuple[str, str]:
+    """Stream the multipart body straight into dst, written once (no spooled temp copy, #66). Only the first part
+    named "file" with a file name is kept; other parts are read and dropped, never held in memory.
+    Returns the file's name and content type."""
+    ctype, opts = parse_options_header(request.headers.get("content-type"))
+    if ctype != b"multipart/form-data" or not opts.get(b"boundary"):
+        raise HTTPException(422, NO_FILE)
+    hdr = {"field": b"", "value": b""}
+    headers: dict[bytes, bytes] = {}
+    part: dict[str, str] = {}  # the "file" part, once its headers are read
+    writing = False
+
+    with dst.open("wb") as out:
+        def header_end() -> None:
+            headers[hdr["field"].lower()] = hdr["value"]
+            hdr["field"] = hdr["value"] = b""
+
+        def headers_done() -> None:
+            nonlocal writing
+            _, disp = parse_options_header(headers.get(b"content-disposition"))
+            writing = not part and disp.get(b"name") == b"file" and b"filename" in disp
+            if writing:
+                part["name"] = disp[b"filename"].decode(errors="replace")
+                part["type"] = headers.get(b"content-type", b"").decode(errors="replace")
+
+        def data(b: bytes, s: int, e: int) -> None:
+            if writing:
+                out.write(b[s:e])
+
+        def part_end() -> None:
+            nonlocal writing
+            writing = False
+            headers.clear()
+
+        parser = MultipartParser(opts[b"boundary"], {
+            "on_header_field": lambda b, s, e: hdr.__setitem__("field", hdr["field"] + b[s:e]),
+            "on_header_value": lambda b, s, e: hdr.__setitem__("value", hdr["value"] + b[s:e]),
+            "on_header_end": header_end, "on_headers_finished": headers_done, "on_part_data": data,
+            "on_part_end": part_end})
+        size = 0
+        # ponytail: plain multipart; switch to tus resumable uploads for big files on bad networks
+        try:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > limit + 64 * 1024 or out.tell() > limit:  # also bodies without (or with a low) Content-Length
+                    raise HTTPException(413, too_big)
+                parser.write(chunk)
+            parser.finalize()
+        except MultipartParseError:
+            raise HTTPException(422, NO_FILE) from None
+        if out.tell() > limit:
+            raise HTTPException(413, too_big)
+    if not part:
+        raise HTTPException(422, NO_FILE)
+    return part["name"], part["type"]
+
+
+async def _save_upload(request: Request, cfg: Settings, too_big: str) -> tuple[str, str]:
+    """Write the upload into a new project folder and check it is a video we can edit. Nothing is left on failure."""
     project_id = uuid.uuid4().hex
     d = pipeline.project_dir(cfg, project_id)
     d.mkdir(parents=True)
     try:
-        size = 0
-        # ponytail: plain multipart; switch to tus resumable uploads for big files on bad networks
-        with (d / "source").open("wb") as out:
-            while chunk := await file.read(1024 * 1024):
-                size += len(chunk)
-                if size > cfg.max_upload_bytes:
-                    raise HTTPException(413, too_big)
-                out.write(chunk)
+        name, ctype = await _receive(request, d / "source", cfg.max_upload_bytes, too_big)
+        name = Path(name or "video").name
+        if Path(name).suffix.lower() not in VIDEO_EXT and not ctype.startswith("video/"):
+            raise HTTPException(415, "Upload an MP4, MOV or WEBM video")
         try:  # a real video of an allowed container, before any job starts
             meta = await media.probe(d / "source")
         except (media.MediaError, ValueError, KeyError):
@@ -88,14 +143,7 @@ async def upload(request: Request, bg: BackgroundTasks, s: Session, cfg: Cfg) ->
     length = request.headers.get("content-length", "")
     if length.isdigit() and int(length) > cfg.max_upload_bytes + 64 * 1024:  # + multipart headers
         raise HTTPException(413, too_big)  # refused before a byte of the body is read
-    # ponytail: Starlette spools the part to a temp file, then we copy it (written twice); a streaming parser
-    # straight into project_dir saves that. Chunked uploads without Content-Length are caught after spooling;
-    # the reverse proxy's body limit (client_max_body_size) stops those first in production.
-    form = await request.form(max_files=1, max_fields=5)
-    try:
-        project_id, name = await _save_upload(form.get("file"), cfg, too_big)
-    finally:
-        await form.close()  # the spooled temp file
+    project_id, name = await _save_upload(request, cfg, too_big)
 
     p = Project(id=project_id, filename=name, status="uploaded")
     s.add(p)
@@ -151,6 +199,7 @@ async def decide(project_id: str, op_id: str, body: OpUpdate, s: Session, cfg: C
         # every decision is logged with the signals behind the op: training data for later tuning
         s.add(DecisionLog(project_id=project_id, op_id=op_id, kind=op.kind, mode=op.mode, confidence=op.confidence,
                           decision=body.decision, signals=op.signals))
+        await s.execute(update(Project).where(Project.id == project_id).values(last_activity_at=func.now()))  # retention
         await s.commit()
         return op
     p = await s.get(Project, project_id)
@@ -164,6 +213,7 @@ async def decide(project_id: str, op_id: str, body: OpUpdate, s: Session, cfg: C
     s.add(DecisionLog(project_id=project_id, op_id=op_id, kind=op.kind, mode=op.mode, confidence=op.confidence,
                       decision="change", signals={**op.signals, "before": before,
                                                   "after": {"start": start, "end": end, "params": params}}))
+    await s.execute(update(Project).where(Project.id == project_id).values(last_activity_at=func.now()))  # retention
     await s.commit()
     return op
 
@@ -238,6 +288,8 @@ async def edit_words(project_id: str, body: WordsUpdate, s: Session, cfg: Cfg) -
     tmp = d / f"{pipeline.WORD_EDITS}.tmp"
     tmp.write_text(json.dumps(edits, ensure_ascii=False))
     tmp.replace(d / pipeline.WORD_EDITS)
+    await s.execute(update(Project).where(Project.id == project_id).values(last_activity_at=func.now()))  # retention
+    await s.commit()
     return {"changed": len(edits)}
 
 
@@ -284,8 +336,14 @@ async def media_file(project_id: str, name: str, cfg: Cfg, dl: str = "") -> File
     # previews play inline; the export and caption files download, named dl (letters/digits of any script) if given
     if name in ("proxy.mp4", "draft.mp4"):
         return FileResponse(path, media_type=MEDIA_FILES[name])
-    stem = re.sub(r"[^\w-]+", "-", dl).strip("-_")[:100]
-    return FileResponse(path, media_type=MEDIA_FILES[name], filename=f"{stem}{path.suffix}" if stem else name)
+    stem = re.sub(r"[^\w-]+", "-", dl).strip("-_")[:100] or path.stem
+    # plain filename= for clients without RFC 5987: accents dropped (Café -> Cafe), other scripts -> export.mp4
+    plain = "".join(c for c in unicodedata.normalize("NFKD", stem) if not unicodedata.combining(c))
+    plain = plain if plain.isascii() else path.stem
+    disp = f'attachment; filename="{plain}{path.suffix}"'
+    if plain != stem:
+        disp += f"; filename*=utf-8''{quote(stem + path.suffix)}"
+    return FileResponse(path, media_type=MEDIA_FILES[name], headers={"Content-Disposition": disp})
 
 
 @router.get("/{project_id}/events")

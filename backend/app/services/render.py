@@ -10,7 +10,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from app.services import overlays
-from app.services.media import TIMEOUT_S, MediaError, _run
+from app.services.media import SAFE_INPUT, TIMEOUT_S, MediaError, _run
 from app.services.timeline import Seg, Timeline
 
 FADE = 0.015
@@ -90,7 +90,8 @@ async def _piece(seg: Seg, box: tuple[float, float, float, float], video: Path, 
     af += ["aresample=48000", f"apad=whole_len={samples}", f"atrim=end_sample={samples}"]
     a_in = ["-ss", f"{seg.start:.3f}", "-t", f"{d:.3f}", "-i", str(audio)] if audio else \
         ["-f", "lavfi", "-t", f"{d:.3f}", "-i", "anullsrc=r=48000:cl=mono"]
-    await _run("ffmpeg", "-y", "-v", "error", "-ss", f"{seg.start:.3f}", "-t", f"{d:.3f}", "-i", str(video), *a_in,
+    # the source was probed at upload; the whitelist again here in case a file changed since (defense in depth, #66)
+    await _run("ffmpeg", "-y", "-v", "error", *SAFE_INPUT, "-ss", f"{seg.start:.3f}", "-t", f"{d:.3f}", "-i", str(video), *a_in,
                "-filter_complex", f"[0:v]{vf}[v];[1:a]{','.join(af)}[a]",
                "-map", "[v]", "-map", "[a]",
                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p",

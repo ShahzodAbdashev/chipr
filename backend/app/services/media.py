@@ -1,10 +1,12 @@
 """ffmpeg / ffprobe helpers. Arguments are passed as lists, never through a shell."""
 import asyncio
+import itertools
 import json
 import math
 import re
 import statistics
 import subprocess
+import tempfile
 import threading
 from pathlib import Path
 
@@ -165,24 +167,46 @@ def runs(flags: list[bool], min_s: int = 3, gap: int = 2) -> list[list[float]]:
     return [[float(a), float(b)] for a, b in out if b - a >= min_s]
 
 
-# ponytail: absolute thresholds checked on a few videos only (blurdetect: sharp lesson ~5, gblur sigma 4 ~9)
-DARK_Y, BLUR = 60, 8.0
+# ponytail: absolute thresholds checked on a few videos only (blurdetect: sharp lesson ~5, gblur sigma 4 ~9).
+# SHAKE (% of the width per frame at 10 fps) from synthetic clips: tripod <1.2, 3 px jitter 1.5, smooth pan 2,
+# 20 px hand-held shake 7; a real talking head 0. Tune all three on the Uzbek test set (#6).
+DARK_Y, BLUR, SHAKE = 60, 8.0, 4.0
+
+
+def parse_shake(trf: str, width: int = 320, fps: int = 10) -> list[float]:
+    """vidstabdetect's local motions -> camera shake per second. The median local motion of a frame is the
+    whole picture's motion; shake = how much that changes from frame to frame, as % of the width. A pan moves
+    steadily (low), a hand-held camera jitters (high), a person moving in front of a still camera barely moves
+    the median."""
+    v: list[tuple[float, float]] = []
+    for line in trf.splitlines():
+        if line.startswith("Frame"):
+            lm = [(int(a), int(b)) for a, b in re.findall(r"\(LM (-?\d+) (-?\d+)", line)]
+            v.append((statistics.median(a for a, _ in lm), statistics.median(b for _, b in lm)) if lm else (0.0, 0.0))
+    jerk = [abs(a[0] - b[0]) + abs(a[1] - b[1]) for a, b in itertools.pairwise(v)]
+    return [round(statistics.mean(jerk[i:i + fps]) / width * 100, 2) for i in range(0, len(jerk), fps)]
 
 
 async def visual_signals(proxy: Path) -> tuple[list[float], dict]:
-    """One pass at 2 frames/s: motion per second, and the picture: average brightness (0-255) and blur
-    (ffmpeg blurdetect at up to 640 px wide; higher = softer), plus dark and blurry stretches."""
-    out, _ = await _run(
-        "ffmpeg", "-v", "error", "-i", str(proxy), "-an",
-        "-vf", "fps=2,scale='min(640,iw)':-2,blurdetect,scale=160:-2,signalstats,select='gte(scene,0)',"
-               "metadata=print:file=-", "-f", "null", "-",
-    )
+    """One decode: at 2 frames/s motion per second and the picture: average brightness (0-255) and blur
+    (ffmpeg blurdetect at up to 640 px wide; higher = softer), plus dark and blurry stretches; at 10 frames/s
+    camera shake (vidstabdetect at 320 px) and shaky stretches."""
+    with tempfile.TemporaryDirectory() as tmp:
+        trf = Path(tmp) / "shake.trf"
+        out, _ = await _run(
+            "ffmpeg", "-v", "error", "-i", str(proxy), "-filter_complex",
+            "[0:v]split[a][b];[a]fps=2,scale='min(640,iw)':-2,blurdetect,scale=160:-2,signalstats,select='gte(scene,0)',"
+            f"metadata=print:file=-[m];[b]fps=10,scale=320:-2,vidstabdetect=result={trf}[s]",
+            "-map", "[m]", "-f", "null", "-", "-map", "[s]", "-f", "null", "-",
+        )
+        shake = parse_shake(trf.read_text()) if trf.is_file() else []
     y, blur = per_sec_mean(out, "signalstats.YAVG"), per_sec_mean(out, "blur")
     seen = [b for b in blur if b is not None]
     return parse_motion(out), {
         "brightness": parse_brightness(out), "blur": round(sum(seen) / len(seen), 2) if seen else None,
         "dark": runs([v is not None and v < DARK_Y for v in y]),
         "blurry": runs([v is not None and v > BLUR for v in blur]),
+        "shaky": runs([v > SHAKE for v in shake]),
     }
 
 

@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import shutil
+import weakref
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
@@ -29,7 +30,9 @@ WORD_EDITS = "words_edits.json"
 # which -> (input, output, max height, crf, aspect: None keeps the source's)
 RENDERS = {"draft": ("proxy.mp4", "draft.mp4", 720, 26, None), "export": ("source", "export.mp4", 1080, 20, None),
            "export_916": ("source", "export_916.mp4", 1920, 20, 9 / 16)}
-_locks: dict[str, asyncio.Lock] = {}  # ponytail: in-process lock; a job queue owns this once workers are separate
+# one render at a time per project; an entry lives only while someone holds or waits for it (#66)
+# ponytail: in-process lock; a job queue owns this once workers are separate
+_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 # ponytail: in-process job limit, jobs live only in this process (recover() fails them after a restart). Upgrade path
 # (#42): a durable queue (arq on Redis, or Hatchet/Temporal) with N worker processes, job state in Postgres, a
 # Postgres advisory lock per project instead of _locks; recover() then only re-queues instead of failing.
@@ -95,18 +98,19 @@ async def delete_project(s: AsyncSession, settings: Settings, p: Project) -> Non
 
 
 async def cleanup_old(sm: async_sessionmaker[AsyncSession], settings: Settings) -> int:
-    """Retention: delete projects older than settings.retention_days, never one that is still working."""
+    """Retention: delete projects untouched (no edit, decision or render) for settings.retention_days, never one
+    that is still working."""
     if settings.retention_days <= 0:
         return 0
     cutoff = datetime.now(UTC) - timedelta(days=settings.retention_days)
     n = 0
     async with sm() as s:
-        for p in (await s.execute(select(Project).where(Project.created_at < cutoff))).scalars().all():
+        for p in (await s.execute(select(Project).where(Project.last_activity_at < cutoff))).scalars().all():
             if not is_busy(p):
                 await delete_project(s, settings, p)
                 n += 1
     if n:
-        log.info("retention: deleted %d projects older than %d days", n, settings.retention_days)
+        log.info("retention: deleted %d projects idle for %d days", n, settings.retention_days)
     return n
 
 
@@ -171,6 +175,9 @@ async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], s
             await repo.add_event(s, project_id, step, status, pct, msg)
 
         user_msg = BAD_FILE
+        spend: dict[str, list[dict]] = {"cleanup": [], "enhance": []}  # Claude usage per step (#44)
+        scribe_s = 0.0
+        costed = False  # this attempt's cost is in p.costs
         try:
             # a retry starts clean: ops, report and renders of the failed attempt go away
             await s.execute(delete(EditOp).where(EditOp.project_id == project_id))
@@ -198,8 +205,6 @@ async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], s
             ops: list[Op] = []
             audio_m: dict | None = None
             degraded: list[str] = []  # steps that failed: the draft is rule cuts only there, and the user is told
-            spend: dict[str, list[dict]] = {"cleanup": [], "enhance": []}  # Claude usage per step (#44)
-            scribe_s = 0.0
             if not meta["has_audio"]:
                 for step in ("speech", "sound", "tone"):
                     await emit(step, "skipped", 100, "Video has no sound")
@@ -302,11 +307,14 @@ async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], s
                 s.add(EditOp(project_id=project_id, op_id=f"op{i}", agent=op.agent, kind=op.kind,
                              start=round(op.start, 3), end=round(op.end, 3), params=op.params, why=op.why,
                              confidence=op.confidence, mode=op.mode, signals=op.signals))
+            cost = cost_report(spend, scribe_s, settings)
+            p.costs = [*(p.costs or []), cost]  # the ledger outlives a Retry, the report does not (#65)
             p.report = {**ai_report, "summary": summary, "notes": notes, "degraded": degraded,
-                        "cost": cost_report(spend, scribe_s, settings),
+                        "cost": {**cost, "total_usd": round(sum(c["usd"] for c in p.costs), 4), "runs": len(p.costs)},
                         "quality": quality.quality_report(meta, audio_m, picture),
                         "suggestions": quality.suggestions(audio_m, picture) + ai_report.get("suggestions", [])}
             await s.commit()
+            costed = True
             s.expire(p, ["ops"])
             fresh = await repo.get_project(s, project_id)
             assert fresh is not None
@@ -328,10 +336,14 @@ async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], s
             p.status = "ready"
             await s.commit()
             await emit("draft", "done", 100, f"Draft 1 ready · {draft['duration']:.0f} s")
+            (d / "audio16k.wav").unlink(missing_ok=True)  # transcript + pauses only; renders use audio48k/clean (#65)
         except Exception:  # details go to the log; the user gets a plain message without server paths
             log.exception("pipeline failed for %s", project_id)
             await s.rollback()
             p.status = "failed"
+            if not costed and (spend["cleanup"] or spend["enhance"] or scribe_s):  # paid calls of a failed run count
+                await s.refresh(p, ["costs"])
+                p.costs = [*(p.costs or []), cost_report(spend, scribe_s, settings)]
             await s.commit()
             await emit("orchestrator", "failed", 100, user_msg)
 

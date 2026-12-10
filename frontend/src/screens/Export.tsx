@@ -127,7 +127,10 @@ export default function Export() {
           <h1 className="ex-h1">Export video</h1>
           <div className="ex-preview">
             <div className={'ex-frame ex-frame--' + FRAME[s.ratio]}>
-              <div className="ex-aurora" aria-hidden="true" />
+              {/* a real frame of the draft (#61); #t=1 skips a black first frame. 9:16 shows a centre crop */}
+              {project.previewUrl
+                ? <video className="ex-still" src={`${project.previewUrl}#t=1`} muted playsInline preload="metadata" aria-label="Draft preview" />
+                : <div className="ex-aurora" aria-hidden="true" />}
               {!id && <span className="ex-badge">REST API</span>}
             </div>
           </div>

@@ -104,7 +104,10 @@ async def test_upload_runs_pipeline_and_makes_cuts(client, sample_video):
     assert r.status_code == 200 and "export_916.mp4" in r.headers["content-disposition"]
     # download name from the title, any script (#35); RFC 5987 filename* for non-ASCII, nothing unsafe gets through
     r = await client.get(f"/api/projects/{pid}/media/export_916.srt", params={"dl": "Урок 1: «основы»/../x"})
-    assert r.headers["content-disposition"] == "attachment; filename*=utf-8''%D0%A3%D1%80%D0%BE%D0%BA-1-%D0%BE%D1%81%D0%BD%D0%BE%D0%B2%D1%8B-x.srt"
+    assert r.headers["content-disposition"] == ('attachment; filename="export_916.srt"; '  # ASCII fallback (#61)
+                                                "filename*=utf-8''%D0%A3%D1%80%D0%BE%D0%BA-1-%D0%BE%D1%81%D0%BD%D0%BE%D0%B2%D1%8B-x.srt")
+    r = await client.get(f"/api/projects/{pid}/media/export_916.srt", params={"dl": "Café dars"})
+    assert r.headers["content-disposition"] == 'attachment; filename="Cafe-dars.srt"; filename*=utf-8\'\'Caf%C3%A9-dars.srt'
     r = await client.get(f"/api/projects/{pid}/media/export_916.mp4", params={"dl": "???"})
     assert r.headers["content-disposition"] == 'attachment; filename="export_916.mp4"'
     assert duration_of(client.app, pid, "export_916.mp4") == pytest.approx(4.2, abs=0.15)
@@ -202,6 +205,20 @@ async def test_failed_ai_steps_are_listed_in_the_report(client, sample_video, mo
     p = (await client.get(f"/api/projects/{pid}")).json()
     assert p["status"] == "ready" and p["renders"]["draft"]["state"] == "ready"
     assert p["report"]["degraded"] == ["AI cleanup", "AI animations and report"]
+
+
+async def test_upload_is_streamed_into_the_project_once(client, sample_video):
+    """#66: the "file" part goes straight to project/source; other parts are dropped, a missing one is a 422."""
+    body = sample_video.read_bytes()
+    r = await client.post("/api/projects", data={"note": "x" * 5000},
+                          files=[("other", ("a.mp4", b"not this", "video/mp4")), ("file", ("Dars 1.mp4", body, "video/mp4"))])
+    assert r.status_code == 201 and r.json()["filename"] == "Dars 1.mp4"
+    assert (client.app.state.settings.data_dir / "projects" / r.json()["id"] / "source").read_bytes() == body
+    before = project_dirs(client)
+    r = await client.post("/api/projects", files={"video": ("l.mp4", b"x", "video/mp4")})
+    assert r.status_code == 422 and r.json()["detail"] == "Send the video as the form field 'file'"
+    assert (await client.post("/api/projects", json={"file": "x"})).status_code == 422
+    assert project_dirs(client) == before
 
 
 async def test_rejects_non_video(client):
@@ -326,6 +343,44 @@ async def test_retry_reruns_pipeline_without_duplicate_ops(client, sample_video)
     p = (await client.get(f"/api/projects/{pid}")).json()
     assert p["status"] == "ready" and len(p["ops"]) == len(ops)
     assert p["renders"]["draft"] == {**p["renders"]["draft"], "state": "ready", "version": 1}
+
+
+@pytest.mark.logged_errors("pipeline failed")
+async def test_cost_ledger_keeps_failed_runs_and_cleanup_after_success(client, sample_video, monkeypatch):
+    """#65: a run that fails after paid steps still counts, Retry adds to the total; #65/#66: the 16 kHz copy and
+    the render lock go once the job is done."""
+    from app.db import Project
+    from app.services import media, pipeline, scribe
+
+    async def fake_transcribe(*_):
+        return {"language": "uzb", "text": "", "words": [{"w": "Salom", "start": 2.0, "end": 2.4}], "events": []}
+
+    async def broken(*_a, **_k):
+        raise media.MediaError("after the transcript")
+
+    monkeypatch.setattr(scribe, "transcribe", fake_transcribe)
+    monkeypatch.setattr(client.app.state.settings, "elevenlabs_api_key", "fake")
+    monkeypatch.setattr(client.app.state.settings, "llm_backend", "")  # Scribe is the only paid step here
+    real = media.visual_signals
+    monkeypatch.setattr(media, "visual_signals", broken)
+    with sample_video.open("rb") as f:
+        pid = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()["id"]
+    one = 6 / 3600 * 0.40  # Scribe, 6 s of audio
+    async with client.app.state.sessionmaker() as s:
+        p = await s.get(Project, pid)
+        assert p.status == "failed" and [c["usd"] for c in p.costs] == [pytest.approx(one, abs=1e-4)]
+
+    monkeypatch.setattr(media, "visual_signals", real)
+    assert (await client.post(f"/api/projects/{pid}/retry")).status_code == 202
+    p = (await client.get(f"/api/projects/{pid}")).json()
+    assert p["status"] == "ready" and p["report"]["cost"]["runs"] == 2
+    assert p["report"]["cost"]["usd"] == pytest.approx(one, abs=1e-4)  # this run
+    assert p["report"]["cost"]["total_usd"] == pytest.approx(2 * one, abs=1e-4)  # every run of this project
+    d = pipeline.project_dir(client.app.state.settings, pid)
+    assert not (d / "audio16k.wav").exists() and (d / "audio48k.wav").is_file() and (d / "clean.wav").is_file()
+    assert (await client.post(f"/api/projects/{pid}/render/draft")).status_code == 202  # re-render still works
+    assert (await client.get(f"/api/projects/{pid}")).json()["renders"]["draft"]["version"] == 2
+    assert pid not in pipeline._locks
 
 
 @pytest.mark.logged_errors("render draft failed")
@@ -536,19 +591,25 @@ async def test_delete_removes_files_and_rows_keeps_decision_log(client, sample_v
 async def test_retention_deletes_old_projects_but_never_running_ones(client, monkeypatch):
     from datetime import UTC, datetime, timedelta
 
-    from app.db import Project
+    from app.db import EditOp, Project
     from app.services import pipeline
 
     cfg = client.app.state.settings
     old = datetime.now(UTC) - timedelta(days=40)
+    # 4 and 5 were uploaded long ago but touched lately (#65); 5 by a keep/undo, below
     rows = {"1" * 32: ("ready", None, old), "2" * 32: ("processing", None, old),
-            "3" * 32: ("ready", {"export": {"state": "rendering"}}, old), "4" * 32: ("ready", None, datetime.now(UTC))}
+            "3" * 32: ("ready", {"export": {"state": "rendering"}}, old), "4" * 32: ("ready", None, datetime.now(UTC)),
+            "5" * 32: ("ready", None, old)}
     sm = client.app.state.sessionmaker
     async with sm() as s:
         for i, (st, renders, at) in rows.items():
-            s.add(Project(id=i, filename="x.mp4", status=st, renders=renders, created_at=at))
+            s.add(Project(id=i, filename="x.mp4", status=st, renders=renders, created_at=old, last_activity_at=at))
+            if i == "5" * 32:
+                s.add(EditOp(project_id=i, op_id="op1", agent="cut", kind="cut", start=0, end=1, why="", confidence=0.9,
+                             mode="auto"))
             (cfg.data_dir / "projects" / i).mkdir(parents=True)
         await s.commit()
+    assert (await client.patch(f"/api/projects/{'5' * 32}/ops/op1", json={"decision": "keep"})).status_code == 200
     monkeypatch.setattr(cfg, "retention_days", 0)
     assert await pipeline.cleanup_old(sm, cfg) == 0  # 0 = keep forever
     monkeypatch.setattr(cfg, "retention_days", 30)
@@ -558,7 +619,7 @@ async def test_retention_deletes_old_projects_but_never_running_ones(client, mon
         for i in left:
             await s.delete(await s.get(Project, i))
         await s.commit()
-    assert left == {"2" * 32, "3" * 32, "4" * 32}
+    assert left == {"2" * 32, "3" * 32, "4" * 32, "5" * 32}
     assert not (cfg.data_dir / "projects" / ("1" * 32)).exists() and (cfg.data_dir / "projects" / ("2" * 32)).is_dir()
 
 
@@ -667,3 +728,36 @@ async def test_user_fixes_caption_words(client, sample_video, monkeypatch):
         (await s.get(Project, pid)).status = "rendering"
         await s.commit()
     assert (await client.patch(url, json={"edits": [{"i": 0, "w": "x"}]})).status_code == 409
+
+
+async def test_edits_count_as_activity_for_retention(client, sample_video, monkeypatch):
+    """Changing an AI edit or a caption word keeps the project alive (#65): last_activity_at moves."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import update
+
+    from app.db import Project
+
+    pid, _ = await _project_with_words(client, sample_video, monkeypatch)
+    sm = client.app.state.sessionmaker
+    old = datetime.now(UTC) - timedelta(days=40)
+
+    async def age() -> timedelta:
+        async with sm() as s:
+            p = await s.get(Project, pid)
+            assert p is not None
+            return datetime.now(UTC) - p.last_activity_at
+
+    async def make_old() -> None:
+        async with sm() as s:
+            await s.execute(update(Project).where(Project.id == pid).values(last_activity_at=old))
+            await s.commit()
+
+    await make_old()
+    assert (await client.patch(f"/api/projects/{pid}/words", json={"edits": [{"i": 0, "w": "Assalom"}]})).status_code == 200
+    assert await age() < timedelta(minutes=5)
+    await make_old()
+    op = next(o for o in (await client.get(f"/api/projects/{pid}")).json()["ops"] if o["kind"] == "title")
+    r = await client.patch(f"/api/projects/{pid}/ops/{op['op_id']}", json={"params": {"text": "REST"}})
+    assert r.status_code == 200, r.text
+    assert await age() < timedelta(minutes=5)

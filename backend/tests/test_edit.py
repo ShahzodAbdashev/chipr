@@ -255,6 +255,9 @@ def test_measured_problems_become_timed_suggestions_and_issues():
     assert issues == ["dark at 00:10–00:20", "out of focus at 05:00–05:05"] and v == 80
     assert quality.video_score({"width": 1280, "height": 720}, {"blur": 9.5})[1] == ["picture is out of focus or soft"]
     assert quality.suggestions(None, {}) == []
+    shaky = {"shaky": [[40.0, 52.0]]}  # #67: hand-held stretches
+    assert quality.video_score({"width": 1280, "height": 720}, shaky) == (90, ["shaky camera at 00:40–00:52"])
+    assert quality.suggestions(None, shaky)[0]["text"].startswith("00:40–00:52 the camera shakes")
 
 
 def test_recommended_length_per_platform_and_parts_for_long_lessons():

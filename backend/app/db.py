@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import Request
 from sqlalchemy import JSON, BigInteger, DateTime, Float, ForeignKey, String, Text, func
@@ -21,6 +21,10 @@ class Project(Base):
     report: Mapped[dict | None] = mapped_column(JSON)
     renders: Mapped[dict | None] = mapped_column(JSON)  # {"draft": {state, version, duration}, "export": {...}}
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # retention counts from here: set on every change of this row (renders, pipeline), and by keep/undo (#65)
+    last_activity_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                       onupdate=lambda: datetime.now(UTC))
+    costs: Mapped[list | None] = mapped_column(JSON)  # one cost_report per pipeline run, kept across Retry (#65)
     ops: Mapped[list["EditOp"]] = relationship(order_by="EditOp.start", cascade="all, delete-orphan")
 
 
