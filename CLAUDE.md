@@ -15,6 +15,7 @@ Primary content: Uzbek-language lessons and talks (talking head, screen recordin
 - Edit model: every op stays separate in `edit_op`; `services/timeline.py` `build()` is the only place that resolves overlaps (active = auto and not undone, or kept) and maps source → output time. Claude refers to words by number, code turns them into word-edge times, so cuts never land mid-word.
 - Animations: `services/overlays.py` `TEMPLATES` is the single list (title, term, steps, compare, number, flow, note, recap, emphasis). Claude only picks a template and fills its slots; rendered as ASS through libass with Manrope (`ʻ` shown as `‘`, Manrope lacks U+02BB). Enhance edits are always proposals: they appear in the video after the user keeps them and updates the draft.
 - Decisions: `decision_log` is append-only, with the op's `signals`. `LLM_BACKEND=cli` for development; production refuses to start unless `APP_ENV=production` + `LLM_BACKEND=api` + key.
+- Pro editor (`/editor`) shows the real project: `GET /api/projects/{id}/timeline` (kept segments + caption lines in output time, built with `timeline.build`) → `frontend/src/timeline.ts` `buildTracks()` → Captions / Animations / Video / Cuts·speed / Voice tracks in draft time. Applied cuts are red points, undone or proposed ops are faded. The monitor plays `draft.mp4`, clicking a clip or the ruler seeks, the Properties panel has Keep/Undo and "Update draft". Sound FX, Apps and chat are labeled examples; no clip dragging or trimming yet.
 - Built (face + 9:16, issue #1): MediaPipe BlazeFace full range (`backend/app/assets/`, Apache-2.0) on the proxy at 2 fps → per-second `faces.json` (`[x, y, width]` 0-1, or null). Zoom/reframe crops centre on the median face of each piece (clamped inside the frame, centre if no face). `export_916` render → `export_916.mp4` (1080×1920 max, no upscaling), one still crop per piece around the face. Moving + no speech + no face = "Off camera" proposal (0.8).
 - Not built yet: DeepFilterNet (ffmpeg `afftdn` used now; compare on the test set first), smooth face panning inside a piece and screen + face split layout for 9:16, image template (needs an image source), 1:1 export, music, chat re-edit, render-piece cache, structured outputs on the API path.
 
@@ -117,13 +118,14 @@ design/        Claude Design source (5 screens), reference only
 frontend/      Vite + React 18 + TS + react-router, plain CSS
   src/index.css    design tokens (black, #3F9CFB accent, Manrope: open font, Gilroy is licensed and kept out of git)
   src/api.ts       client for the backend (+ api.test.ts, Vitest)
+  src/timeline.ts  Pro editor: API ops + timeline -> tracks in draft time (+ timeline.test.ts)
   src/store.tsx    project state shared by screens (mock data until a video goes through the backend)
   src/screens/     Upload, Analyzing, Draft, Editor, Export
   e2e/             Playwright: real browser through the whole flow against the real backend
 backend/       FastAPI app
   app/main.py            app factory, CORS, lifespan
   app/db.py              SQLAlchemy models: project, job_event, edit_op
-  app/routers/projects.py  upload, get, SSE events, keep/undo, media
+  app/routers/projects.py  upload, get, SSE events, keep/undo, timeline, media
   app/services/pipeline.py steps in order; step names = frontend agents
   app/services/rules.py    pure cut rules (pauses, fillers, events, motion, snap to words)
   app/services/timeline.py ops + decisions -> kept segments (speed, zoom) + source->output time

@@ -54,6 +54,36 @@ test('upload → analyze → review → update draft → report → export', asy
   await expect(page.getByText(/s shorter/)).toBeVisible()
   await page.screenshot({ path: 'e2e/.shots/report.png' })
 
+  // Pro mode: the same project on a timeline, in draft time
+  await page.getByRole('link', { name: /Pro mode · timeline/ }).click()
+  const pro = page.locator('video')
+  await expect(pro).toHaveAttribute('src', /draft\.mp4\?v=2$/)
+  const timeline = page.getByRole('region', { name: 'Timeline' })
+  await expect(timeline.getByRole('button', { name: /Silent intro/ }).first()).toBeVisible()
+  await expect(timeline.getByRole('button', { name: /^\d\d:\d\d–\d\d:\d\d/ }).first()).toBeVisible() // a kept video segment
+  await expect(timeline.getByRole('button', { name: 'Voice · cleaned and leveled' })).toBeVisible()
+  await expect(page.getByText('Examples · sound effects are not built yet')).toHaveCount(0) // mock tabs are labeled, not shown by default
+
+  // the undone pause is back in the video: clicking it selects it and seeks there
+  const pauseClip = timeline.getByRole('button', { name: /Long pause/ }).first()
+  await pauseClip.click()
+  const selected = page.getByLabel('Selected edit')
+  await expect(selected).toContainText('Undone')
+  await expect.poll(() => pro.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.5)
+  await expect(page.getByTestId('timecode')).not.toHaveText('00:00:00:00')
+
+  // keep it again from the editor -> re-render -> the pause is cut again, the draft gets shorter
+  const proUpdate = timeline.getByRole('button', { name: 'Update draft' })
+  await expect(proUpdate).toBeDisabled()
+  await selected.getByRole('button', { name: 'Keep' }).click()
+  await expect(selected).toContainText('Kept')
+  await expect(timeline.getByText('Your changes are not in the video yet')).toBeVisible()
+  await page.screenshot({ path: 'e2e/.shots/editor.png' })
+  await proUpdate.click()
+  await expect(pro).toHaveAttribute('src', /draft\.mp4\?v=3$/, { timeout: 120_000 })
+  await expect.poll(() => pro.evaluate((v: HTMLVideoElement) => v.duration), { timeout: 30_000 }).toBeLessThan(draft1 + 0.2)
+  await expect(proUpdate).toBeDisabled()
+
   // Export: real full-quality render, downloadable
   await page.getByRole('link', { name: 'Export' }).click()
   await page.getByRole('button', { name: /Export for YouTube/ }).click()

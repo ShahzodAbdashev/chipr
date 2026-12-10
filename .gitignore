@@ -24,3 +24,4 @@ frontend/e2e/.shots/
 *.log
 .DS_Store
 .vite/
+.claude/

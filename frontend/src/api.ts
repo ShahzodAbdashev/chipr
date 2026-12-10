@@ -1,5 +1,6 @@
 // Backend client. Base URL from VITE_API_URL, default local FastAPI.
 import type { Edit } from './store'
+import type { ApiTimeline } from './timeline'
 
 export const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
 
@@ -49,6 +50,12 @@ function safeDetail(text: string): string | undefined {
 export async function getProject(id: string): Promise<ApiProject> {
   const r = await fetch(`${API}/api/projects/${id}`)
   if (!r.ok) throw new Error(`Project not found (${r.status})`)
+  return r.json()
+}
+
+export async function getTimeline(id: string): Promise<ApiTimeline> {
+  const r = await fetch(`${API}/api/projects/${id}/timeline`)
+  if (!r.ok) throw new Error(safeDetail(await r.text()) ?? `Timeline failed (${r.status})`)
   return r.json()
 }
 
