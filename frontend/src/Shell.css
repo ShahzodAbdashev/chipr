@@ -1,0 +1,27 @@
+.shell { display: flex; min-height: 100vh; }
+.shell__main { flex: 1; min-width: 0; }
+.rail { flex: none; width: 232px; position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 14px 12px; border-right: 1px solid var(--color-border); background: var(--color-bg-elevated); font-size: 13px; }
+.rail__brand { display: flex; align-items: center; gap: 10px; color: var(--color-fg); font-weight: 800; font-size: 16px; text-decoration: none; padding: 2px 4px 10px; border-radius: 8px; }
+.rail__brand:hover { color: var(--color-fg); }
+.rail__new { width: 100%; }
+.rail__head { margin: 14px 4px 2px; font-size: 11px; }
+.rail__note { margin: 4px; color: var(--color-fg-subtle); font-size: 12px; }
+.rail__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.rail__item { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: 8px; color: var(--color-fg-muted); text-decoration: none; min-width: 0; }
+a.rail__item:hover { background: var(--color-surface); color: var(--color-fg); }
+.rail__item[aria-current="page"] { background: var(--color-accent-tint); color: var(--color-fg); }
+.rail__item--current { color: var(--color-fg); font-weight: 600; }
+.rail__dot { flex: none; width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: var(--color-surface-2); font-weight: 700; font-size: 12px; color: var(--color-fg); }
+.rail__item[aria-current="page"] .rail__dot, .rail__item--current .rail__dot { background: var(--color-accent-soft); color: var(--color-accent-light); }
+.rail__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail__status { flex: none; font-size: 11px; color: var(--color-fg-subtle); }
+
+/* icons only: labels stay for screen readers */
+@media (max-width: 1099px) {
+  .rail { width: 60px; padding: 14px 10px; align-items: center; }
+  .rail__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .rail__brand { padding: 2px 0 10px; }
+  .rail__new { width: 32px; padding: 0; }
+  .rail__item { padding: 4px; }
+}
+@media (max-width: 640px) { .rail { display: none; } }

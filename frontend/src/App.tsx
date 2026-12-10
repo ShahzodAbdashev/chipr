@@ -5,6 +5,7 @@ import Analyzing from './screens/Analyzing'
 import Draft from './screens/Draft'
 import Editor from './screens/Editor'
 import Export from './screens/Export'
+import Shell from './Shell'
 
 export default function App() {
   return (
@@ -13,9 +14,9 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Upload />} />
           <Route path="/analyzing" element={<Analyzing />} />
-          <Route path="/draft" element={<Draft />} />
-          <Route path="/editor" element={<Editor />} />
-          <Route path="/export" element={<Export />} />
+          <Route path="/draft" element={<Shell><Draft /></Shell>} />
+          <Route path="/editor" element={<Shell><Editor /></Shell>} />
+          <Route path="/export" element={<Shell><Export /></Shell>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </StoreProvider>

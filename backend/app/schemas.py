@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field
@@ -60,6 +61,16 @@ class WordsUpdate(BaseModel):
 
 class WordReject(BaseModel):
     i: int  # transcript word number of the AI caption fix the user rejects
+
+
+class ProjectSummary(BaseModel):
+    """One row of the project list (app rail)."""
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    filename: str
+    status: str
+    created_at: datetime
+    last_activity_at: datetime
 
 
 class ProjectRead(BaseModel):

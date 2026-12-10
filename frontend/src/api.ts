@@ -56,6 +56,15 @@ function safeDetail(text: string): string | undefined {
   try { return JSON.parse(text).detail } catch { return undefined }
 }
 
+export interface ProjectRow { id: string; filename: string; status: string; created_at: string; last_activity_at: string }
+
+// Recent projects for the rail, last touched first (at most 50)
+export async function listProjects(): Promise<ProjectRow[]> {
+  const r = await fetch(`${API}/api/projects`)
+  if (!r.ok) throw new Error(`Cannot load your projects (${r.status})`)
+  return r.json()
+}
+
 export async function getProject(id: string): Promise<ApiProject> {
   const r = await fetch(`${API}/api/projects/${id}`)
   if (r.status === 404) throw new Error('This project does not exist any more. Upload the video again.')
