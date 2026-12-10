@@ -15,7 +15,15 @@ from app.db import DecisionLog, Project, get_session
 from app.schemas import OpRead, OpUpdate, ProjectRead
 from app.services import overlays, pipeline, timeline
 
-router = APIRouter(prefix="/api/projects", tags=["projects"])
+
+def valid_project_id(request: Request) -> None:
+    """Every route: a project id is uuid4().hex, anything else (e.g. %2e%2e) is not found."""
+    pid = request.path_params.get("project_id")
+    if pid is not None and not pipeline.PROJECT_ID.fullmatch(pid):
+        raise HTTPException(404, "Project not found")
+
+
+router = APIRouter(prefix="/api/projects", tags=["projects"], dependencies=[Depends(valid_project_id)])
 
 VIDEO_EXT = {".mp4", ".mov", ".webm", ".mkv", ".m4v"}
 MEDIA_FILES = {"proxy.mp4": "video/mp4", "draft.mp4": "video/mp4", "export.mp4": "video/mp4",
@@ -65,6 +73,20 @@ async def get_project(project_id: str, s: Session) -> Project:
     p = await repo.get_project(s, project_id)
     if p is None:
         raise HTTPException(404, "Project not found")
+    return p
+
+
+@router.post("/{project_id}/retry", response_model=ProjectRead, status_code=202)
+async def retry(project_id: str, request: Request, bg: BackgroundTasks, s: Session, cfg: Cfg) -> Project:
+    """Run the whole pipeline again on the same upload, after a failure or a server restart."""
+    p = await repo.get_project(s, project_id)
+    if p is None:
+        raise HTTPException(404, "Project not found")
+    if p.status != "failed":
+        raise HTTPException(409, "Only a failed video can be retried")
+    p.status = "uploaded"  # set before the response, so the events stream does not end on the old "failed"
+    await repo.add_event(s, project_id, "orchestrator", "working", 0, "Retrying")
+    bg.add_task(pipeline.run, project_id, request.app.state.sessionmaker, cfg)
     return p
 
 

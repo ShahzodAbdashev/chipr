@@ -175,6 +175,25 @@ def test_llm_extract_json():
         llm.extract_json("no json here")
 
 
+async def test_llm_api_cut_off_answer_is_a_clear_error(monkeypatch):
+    import anthropic
+
+    seen = {}
+
+    class FakeClient:
+        def __init__(self, **kw):
+            seen.update(kw)
+            self.messages = self
+
+        async def create(self, **_):
+            return SimpleNamespace(stop_reason="max_tokens", content=[SimpleNamespace(type="text", text='{"a": [1,')])
+
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", FakeClient)
+    with pytest.raises(llm.LLMError, match="max_tokens"):
+        await llm.ask_json("hi", Settings(_env_file=None, llm_backend="api", anthropic_api_key="k"))
+    assert seen["timeout"] == 180 and seen["max_retries"] == 1
+
+
 def test_seed_transcript_found_by_file_hash(tmp_path):
     cfg = Settings(_env_file=None, data_dir=tmp_path)
     src = tmp_path / "source"
