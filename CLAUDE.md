@@ -143,7 +143,7 @@ research_notes/, reports/   backend research, read before backend work
 ## Run
 
 ```
-# backend (from backend/)
+# backend (from backend/); system: ffmpeg, libegl1, libgles2 (mediapipe)
 docker compose up -d                      # Postgres on 127.0.0.1:54329
 .venv/bin/uv sync
 .venv/bin/alembic upgrade head
