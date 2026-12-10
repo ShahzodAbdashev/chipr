@@ -1,0 +1,38 @@
+# Draft review
+
+The Draft screen plays the rendered draft and lists every AI edit with its kind, time range, reason and confidence.
+Sure edits are already `Applied`; suggestions (animations) are `To review` until the user keeps them.
+Keep/Undo is saved, and `Update draft` renders the next draft with the decisions.
+
+## Sub-features
+
+- `draft-list` heading `AI made N edits` and the counter `N kept · N undone · N to review`.
+- `draft-play` the `video` plays `draft.mp4?v=N`.
+- `draft-compare` `Before` shows the upload (`proxy.mp4`), `After` the draft.
+- `draft-decide` Keep / Undo per card; every decision appends a row to `decision_log`.
+- `draft-update` `Update draft` renders Draft N+1 that reflects the decisions.
+- `draft-keepall` `Keep all` (not covered by the journey yet).
+
+## How to get to it (user POV)
+
+- Automatically after analysis; from Pro mode via `Pro mode · back to simple`.
+
+## Driving it with chipr-verify (Playwright)
+
+Preconditions:
+
+- A project that just finished analysis with AI on (at least one `To review` card).
+
+- **List.** Heading `AI made N edits` is visible and the video src ends with `draft.mp4?v=1`.
+- **Compare.** Click `Before` → src ends `proxy.mp4`; click `After` → back to `draft.mp4`.
+- **Undo a cut.** Find the first card whose text starts with `Cut` and contains `Applied`, click its `Undo`; the card
+  says `Undone`. Keep the first `To review` card; it says `Kept`. `Your changes are not in the video yet` appears.
+- **Side effect.** `select count(*) from decision_log` grows by one per click.
+- **Update.** Click `Update draft`; src becomes `draft.mp4?v=2` and the duration is longer than Draft 1 by the undone
+  cut (seed: undo the 1.8 s silent intro, 40.6 s → 42.4 s).
+
+## Gotchas
+
+- `article` filtered by `hasText: 'Applied'` re-resolves to the next card after Undo: pin by index.
+- Keeping only an animation does not change duration; prove the render with an undone cut.
+- `Change`, the `Tell the AI what to change` chat and `Make Reels version` are not wired yet (issue #3).

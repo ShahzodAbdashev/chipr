@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Isolated chipr instance for verification: own DB (chipr_verify), own data dir, ports 8002 (API) / 5175 (web).
+# Never touches the user's dev servers on 8000/5173 or the `chipr` database.
+#   chipr-verify launch [--no-ai]   start backend + frontend, wait until usable
+#   chipr-verify doctor             read-only: is this instance worth driving?
+#   chipr-verify drive [video]      run the feature journey in Chromium, evidence -> tmp/verify/evidence/<run>/
+#   chipr-verify stop               stop what launch started (by PID), drop chipr_verify; evidence stays
+set -euo pipefail
+ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+RUN=$ROOT/tmp/verify/run; API_PORT=8002; WEB_PORT=5175; DB=chipr_verify
+DB_URL=postgresql+asyncpg://chipr:chipr@127.0.0.1:54329/$DB
+psql_() { docker compose -f "$ROOT/backend/docker-compose.yml" exec -T db psql -U chipr -v ON_ERROR_STOP=1 "$@"; }
+alive() { [ -f "$RUN/$1.pid" ] && kill -0 "$(cat "$RUN/$1.pid")" 2>/dev/null; }
+
+launch() {
+  local llm=cli; [ "${1:-}" = "--no-ai" ] && llm=""
+  alive api || alive web && { echo "already running; run: chipr-verify stop" >&2; exit 1; }
+  for p in $API_PORT $WEB_PORT; do ss -ltn | grep -q ":$p " && { echo "port $p is taken by something we did not start" >&2; exit 1; }; done
+  mkdir -p "$RUN"; rm -rf "$RUN/data"; mkdir -p "$RUN/data"
+  cd "$ROOT/backend"
+  docker compose up -d --wait db >/dev/null
+  [ -f data/seeds/lesson.mp4 ] || .venv/bin/python scripts/make_seed.py      # seed lesson + its transcript
+  ln -s "$ROOT/backend/data/seeds" "$RUN/data/seeds"                        # seeds are read-only inputs
+  psql_ -q -c "DROP DATABASE IF EXISTS $DB" -c "CREATE DATABASE $DB"        # empty state every launch
+  DATABASE_URL=$DB_URL .venv/bin/alembic upgrade head >/dev/null
+  DATABASE_URL=$DB_URL DATA_DIR=$RUN/data LLM_BACKEND=$llm CORS_ORIGINS="[\"http://localhost:$WEB_PORT\"]" \
+    nohup .venv/bin/uvicorn app.main:app --port $API_PORT > "$RUN/api.log" 2>&1 & echo $! > "$RUN/api.pid"
+  cd "$ROOT/frontend"
+  VITE_API_URL=http://localhost:$API_PORT nohup node_modules/.bin/vite --port $WEB_PORT --strictPort > "$RUN/web.log" 2>&1 &
+  echo $! > "$RUN/web.pid"; echo "$llm" > "$RUN/llm"
+  for _ in $(seq 60); do
+    curl -sf "localhost:$API_PORT/api/health" >/dev/null && curl -sf "localhost:$WEB_PORT/src/main.tsx" >/dev/null && { doctor; return; }
+    sleep 1
+  done
+  echo "not ready after 60 s; logs: $RUN/api.log $RUN/web.log" >&2; exit 1
+}
+
+doctor() {
+  local ok=0
+  alive api && echo "api   pid $(cat "$RUN/api.pid") (ours)" || { echo "api   NOT running"; ok=1; }
+  alive web && echo "web   pid $(cat "$RUN/web.pid") (ours)" || { echo "web   NOT running"; ok=1; }
+  curl -sf "localhost:$API_PORT/api/health" >/dev/null && echo "api   http://localhost:$API_PORT healthy" || { echo "api   health FAILED"; ok=1; }
+  curl -sf "localhost:$WEB_PORT/src/main.tsx" >/dev/null && echo "web   http://localhost:$WEB_PORT serves the app" || { echo "web   FAILED"; ok=1; }
+  local head cur; head=$(cd "$ROOT/backend" && .venv/bin/alembic heads 2>/dev/null | awk '{print $1}')
+  cur=$(psql_ -d $DB -tAc "select version_num from alembic_version" 2>/dev/null || true)
+  [ "$cur" = "$head" ] && echo "db    $DB at $cur (head)" || { echo "db    $DB at '${cur}', head is $head"; ok=1; }
+  echo "ai    LLM_BACKEND='$(cat "$RUN/llm" 2>/dev/null)' (cli = real Claude via the CLI, '' = rule cuts only)"
+  echo "build $(git -C "$ROOT" rev-parse --short HEAD)$(git -C "$ROOT" diff --quiet || echo ' +uncommitted')"
+  return $ok
+}
+
+drive() {
+  local video=${1:-$ROOT/backend/data/seeds/lesson.mp4}
+  local out=$ROOT/tmp/verify/evidence/$(date +%Y%m%d-%H%M%S)
+  mkdir -p "$out"; cd "$ROOT/frontend"
+  WEB=http://localhost:$WEB_PORT API=http://localhost:$API_PORT OUT=$out VIDEO=$video \
+    PSQL="docker compose -f $ROOT/backend/docker-compose.yml exec -T db psql -U chipr -d $DB -tAc" \
+    node "$ROOT/.claude/skills/verify-chipr/bin/drive.mjs"
+}
+
+stop() {
+  for s in web api; do alive $s && kill "$(cat "$RUN/$s.pid")" && echo "stopped $s"; rm -f "$RUN/$s.pid"; done
+  sleep 1; psql_ -q -c "DROP DATABASE IF EXISTS $DB" 2>/dev/null || true
+  rm -rf "$RUN"; echo "evidence kept in $ROOT/tmp/verify/evidence/"
+}
+
+"${1:-doctor}" "${@:2}"
