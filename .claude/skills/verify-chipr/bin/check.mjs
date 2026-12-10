@@ -568,6 +568,18 @@ async function regression() {
     return `${n} pause cuts in ${ids.length} videos, all clear of words with >= 100 ms padding`
   })
   await check(K, 'GET /api/projects/%2e%2e/media/proxy.mp4 and non-hex ids -> 404', 22, traversal)
+  await check(K, 'Draft chat cannot fake a new draft on a real project', 12, async () => {
+    const page = await draftPage()
+    await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled()
+    if (await page.getByRole('button', { name: /^Change/ }).count()) throw new Error('a Change button is still shown')
+    return 'Send disabled, no Change buttons'
+  })
+  await check(K, '"Make Reels version" opens Export with Reels / Shorts picked', 13, async () => {
+    const page = await draftPage()
+    await page.getByRole('link', { name: 'Make Reels version' }).click()
+    await expect(page.getByRole('button', { name: /^Reels/ })).toHaveAttribute('aria-pressed', 'true')
+    return (await page.getByRole('button', { name: /^Reels/ }).innerText()).replace(/\n/g, ' · ')
+  })
 
   // crash during analysis: a fresh project, kill -9 while it is processing, start the API again
   const page = await newPage()
