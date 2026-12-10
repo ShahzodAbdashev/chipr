@@ -182,6 +182,36 @@ async def test_render_without_audio_track(tmp_path):
     assert probe_durations(dst)["video"] == pytest.approx(2.0, abs=0.08)
 
 
+async def test_render_reads_the_source_only_as_an_allowed_container(tmp_path):
+    """A playlist swapped in for the source (ffconcat pointing at another file) is refused by render too (#66)."""
+    gen_video(tmp_path / "other.mp4", 3)
+    src = tmp_path / "source"
+    src.write_text("ffconcat version 1.0\nfile 'other.mp4'\n")
+    with pytest.raises(media.MediaError):
+        await render.render(timeline.build([], 3), [], src, None, tmp_path / "o.mp4", 320, 180, "25", FONTS)
+
+
+def gen_shaky_video(src: Path, shake: float) -> Path:
+    """A handheld-like clip: the frame jumps back and forth by up to `shake` px every frame (0 = tripod)."""
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=6",
+                    "-vf", f"crop=560:315:40+{shake}*sin(n*2.1)+{shake * 0.6}*sin(n*3.7):22+{shake * 0.75}*sin(n*2.9+1)",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src)], check=True)
+    return src
+
+
+@pytest.mark.parametrize(("shake", "shaky"), [(0, False), (3, False), (20, True)])
+async def test_shaky_camera_found_by_global_motion(tmp_path, shake, shaky):
+    pic = (await media.visual_signals(gen_shaky_video(tmp_path / "s.mp4", shake)))[1]
+    assert (pic["shaky"] == [[0.0, 6.0]]) is shaky and bool(pic["shaky"]) is shaky
+
+
+async def test_shaky_camera_ignores_a_smooth_pan(tmp_path):
+    src = tmp_path / "pan.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=6",
+                    "-vf", "crop=480:270:10+n*1.2:40", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src)], check=True)
+    assert (await media.visual_signals(src))[1]["shaky"] == []
+
+
 async def test_render_refuses_everything_cut(tmp_path):
     with pytest.raises(ValueError):
         await render.render(timeline.build([op("cut", 0, 3)], 3), [], tmp_path / "x", None, tmp_path / "o.mp4",

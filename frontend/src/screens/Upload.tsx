@@ -1,6 +1,6 @@
 import { useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { useStore } from '../store'
+import { defaultProject, uploadedProject, useStore } from '../store'
 import { uploadVideo } from '../api'
 import { Logo, Icon } from '../ui'
 import './Upload.css'
@@ -20,7 +20,7 @@ const PERKS = [
 
 export default function Upload() {
   const navigate = useNavigate()
-  const { setProject } = useStore()
+  const { resetProject } = useStore()
   const fileRef = useRef<HTMLInputElement>(null)
   const [drag, setDrag] = useState(false)
 
@@ -34,7 +34,7 @@ export default function Upload() {
     setPct(0)
     try {
       const p = await uploadVideo(file, setPct)
-      setProject({ fileName: file.name, title: file.name.replace(/\.[^.]+$/, ''), projectId: p.id })
+      resetProject(uploadedProject(file.name, p.id))
       navigate('/analyzing')
     } catch (e) {
       setError((e as Error).message)
@@ -94,6 +94,9 @@ export default function Upload() {
             {error && <div className="up-drop-sub up-error" role="alert">{error}</div>}
             <div className="up-drop-actions">
               <button className="btn btn--primary btn--lg btn--glow" onClick={() => fileRef.current?.click()}>Choose file</button>
+              {/* demo mode: a sample lesson on mock data, nothing is uploaded (#61) */}
+              <button className="btn btn--ghost btn--lg" disabled={pct !== null}
+                onClick={() => { resetProject(defaultProject); navigate('/analyzing') }}>Try the demo</button>
             </div>
           </div>
 

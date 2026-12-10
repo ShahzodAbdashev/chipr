@@ -38,13 +38,16 @@ export interface Project {
 interface Store {
   project: Project
   setProject: (patch: Partial<Project>) => void
+  /** Replace the whole project (a new upload). */
+  resetProject: (p: Project) => void
   /** Keep/undo edits. Shown at once, rolled back (and throws) if the server did not save them. */
   decide: (ids: string[], d: Decision) => Promise<void>
   /** Change an op's range or text (real projects). Shown at once, then as the server saved it; rolled back (and throws) on failure. */
   change: (opId: string, c: OpChange) => Promise<ApiOp>
 }
 
-const defaultProject: Project = {
+/** The mock "Lesson 04": demo mode, shown when there is no real project. */
+export const defaultProject: Project = {
   fileName: 'lesson-04-raw.mp4',
   title: 'Lesson 04 · REST API in Go',
   rawDuration: '04:36',
@@ -53,6 +56,12 @@ const defaultProject: Project = {
   version: 'd2',
   edits: EDITS,
 }
+
+/** A just-uploaded video: nothing of the previous project (edits, report, draft) is kept, even if analysis fails (#59). */
+export const uploadedProject = (fileName: string, projectId: string): Project => ({
+  fileName, title: fileName.replace(/\.[^.]+$/, ''), projectId,
+  rawDuration: '00:00', draftDuration: '00:00', decisions: {}, version: 'd1', edits: [],
+})
 
 const Ctx = createContext<Store | null>(null)
 
@@ -115,7 +124,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }
 
   if (loading) return <p className="store-loading">Loading your project…</p>
-  return <Ctx.Provider value={{ project, setProject, decide, change }}>{children}</Ctx.Provider>
+  return <Ctx.Provider value={{ project, setProject, resetProject: set, decide, change }}>{children}</Ctx.Provider>
 }
 
 export function useStore(): Store {

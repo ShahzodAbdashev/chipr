@@ -15,6 +15,7 @@
 .ex-frame--wide { width: 92%; aspect-ratio: 16 / 9; }
 .ex-frame--tall { height: 88%; aspect-ratio: 9 / 16; }
 .ex-frame--square { height: 88%; aspect-ratio: 1 / 1; }
+.ex-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .ex-aurora { position: absolute; inset: 0; background: var(--gradient-aurora-1); }
 .ex-badge { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); padding: 4px 10px; border-radius: 8px; background: #fff; color: #000; font-weight: 800; font-size: 16px; white-space: nowrap; }
 .ex-note { margin: 0; font-size: 13px; line-height: 20px; color: var(--color-fg-subtle); }

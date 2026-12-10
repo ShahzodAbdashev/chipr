@@ -15,10 +15,16 @@ function makeLesson(): string {
 
 test('upload → analyze → review → update draft → report → export', async ({ page }) => {
   await page.goto('/')
+  // demo mode has its own entry (#61); a real upload after it keeps nothing of the mock project (#59)
+  await page.getByRole('button', { name: 'Try the demo' }).click()
+  await expect(page).toHaveURL(/\/analyzing$/)
+  await expect(page.getByText('lesson-04-raw.mp4').first()).toBeVisible()
+  await page.goBack()
   await page.locator('input[type=file]').setInputFiles(makeLesson())
 
   // Analyzing: live progress from the backend, then the draft opens by itself
   await expect(page).toHaveURL(/\/analyzing/)
+  await expect(page.getByText('lesson-04-raw.mp4')).toHaveCount(0)
   await expect(page).toHaveURL(/\/draft/, { timeout: 120_000 })
 
   // Draft: real edits from the backend, the rendered draft plays
@@ -135,6 +141,7 @@ test('upload → analyze → review → update draft → report → export', asy
   // Export: real full-quality render, downloadable
   await page.getByRole('link', { name: 'Export' }).click()
   await expect(page.getByRole('button', { name: /^YouTube/ })).toContainText('640×360') // the real output size (#14)
+  await expect(page.getByLabel('Draft preview')).toHaveAttribute('src', /draft\.mp4\?v=3#t=1$/) // a real frame (#61)
   await page.getByRole('button', { name: /Export for YouTube/ }).click()
   const download = page.getByRole('link', { name: 'Download' })
   await expect(download).toHaveAttribute('href', /export\.mp4\?v=1&dl=lesson$/, { timeout: 120_000 })

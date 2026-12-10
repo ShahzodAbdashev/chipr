@@ -111,7 +111,7 @@ function ReportPanel({ r, onSeek }: { r?: Report; onSeek: (t: number) => void })
         {r.notes.map((n, i) => <p key={i} className="dr-hint"><At t={n.t} onSeek={onSeek} /> {NOTE[n.type] ?? 'Note'} · {n.text}</p>)}</section>}
       {!!r.suggestions?.length && <section><span className="dr-label">Suggestions</span>
         {r.suggestions.map((x, i) => <p key={i} className="dr-hint">{x.at != null && <><At t={x.at} end={x.end} onSeek={onSeek} /> </>}{x.text}</p>)}</section>}
-      {r.cost && <section><span className="dr-label">AI cost · ${r.cost.usd.toFixed(2)}</span>
+      {r.cost && <section><span className="dr-label">AI cost · ${r.cost.usd.toFixed(2)}{(r.cost.runs ?? 1) > 1 && ` · $${r.cost.total_usd?.toFixed(2)} over ${r.cost.runs} runs`}</span>
         <p className="dr-hint">{Object.entries(r.cost.steps).map(([k, v]) => `${k} ${v.audio_s != null ? `${Math.round(v.audio_s)} s audio` : `${(v.input_tokens ?? 0) + (v.output_tokens ?? 0)} tokens`} $${v.usd.toFixed(3)}`).join(' · ') || 'No paid AI calls'}</p></section>}
     </div>
   )

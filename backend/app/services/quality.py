@@ -79,7 +79,10 @@ def video_score(meta: dict, picture: dict) -> tuple[int, list[str]]:
     elif picture.get("blurry"):
         score -= 10
         issues.append(f"out of focus at {_where(picture['blurry'])}")
-    # ponytail: no shaky-camera or echo check; vidstabdetect / a reverb estimate when users ask for them
+    if picture.get("shaky"):
+        score -= 10
+        issues.append(f"shaky camera at {_where(picture['shaky'])}")
+    # ponytail: no echo check (no cheap reliable signal: a reverb-time estimate from the pauses would be one)
     return max(0, score), issues
 
 
@@ -91,6 +94,8 @@ def suggestions(audio: dict | None, picture: dict) -> list[dict]:
             for a, b in picture.get("dark", [])[:3]]
     out += [{"at": a, "end": b, "text": f"{mmss(a)}–{mmss(b)} is out of focus: re-record it with the focus locked"}
             for a, b in picture.get("blurry", [])[:3]]
+    out += [{"at": a, "end": b, "text": f"{mmss(a)}–{mmss(b)} the camera shakes: use a tripod or rest the phone"}
+            for a, b in picture.get("shaky", [])[:3]]
     return sorted(out, key=lambda x: x["at"])
 
 
