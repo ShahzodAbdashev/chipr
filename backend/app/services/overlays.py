@@ -173,10 +173,10 @@ def _header(w: int, h: int) -> str:
     ])
 
 
-def caption_lines(tl: Timeline, words: list[dict]) -> list[list[tuple[str, float, float]]]:
-    """Kept words in output time, grouped into short caption lines."""
+def caption_lines(tl: Timeline, words: list[dict]) -> list[list[tuple[str, float, float, int]]]:
+    """Kept words in output time, grouped into short caption lines. The last item: the word's transcript index."""
     kept = []
-    for w in words:
+    for n, w in enumerate(words):
         if sound_filler(w["w"]):
             continue
         mid = (w["start"] + w["end"]) / 2
@@ -184,8 +184,8 @@ def caption_lines(tl: Timeline, words: list[dict]) -> list[list[tuple[str, float
             continue  # this word was cut
         span = tl.span(w["start"], w["end"])
         if span:
-            kept.append((w["w"], span[0], span[1]))
-    lines: list[list[tuple[str, float, float]]] = []
+            kept.append((w["w"], span[0], span[1], w.get("i", n)))
+    lines: list[list[tuple[str, float, float, int]]] = []
     for wd in kept:
         cur = lines[-1] if lines else None
         if (cur is None or len(cur) >= 7 or wd[1] - cur[-1][2] > 0.5 or wd[2] - cur[0][1] > 3.0
@@ -208,10 +208,10 @@ def build_ass(tl: Timeline, words: list[dict], w: int, h: int) -> str:
         for n, line in enumerate(lines):
             # the last word lingers 0.15 s, but never into the next line: two lines would stack on screen (#27)
             last = min(line[-1][2] + 0.15, lines[n + 1][0][1] if n + 1 < len(lines) else float("inf"))
-            for k, (_, a, _) in enumerate(line):
+            for k, (_, a, *_) in enumerate(line):
                 b = line[k + 1][1] if k + 1 < len(line) else last
                 parts = []
-                for j, (word, wa, _) in enumerate(line):
+                for j, (word, wa, *_) in enumerate(line):
                     strong = any(s and s[0] <= wa < s[1] and norm(word) in ws for s, ws in emph)
                     colour = ACCENT if j == k else YELLOW if strong else WHITE
                     parts.append(rf"{{\1c{colour}}}{text(word)}")
