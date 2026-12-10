@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     data_dir: Path = Path("./data")  # ponytail: local disk, move to R2 when we deploy
     fonts_dir: Path = Path(__file__).resolve().parents[2] / "frontend" / "src" / "assets" / "fonts"  # Manrope (OFL), shared with the UI
     max_upload_bytes: int = 2 * 1024**3
+    max_duration_s: float = 2 * 3600  # longer videos are refused at upload: each minute costs Scribe + Claude
+    max_jobs: int = 2  # pipeline runs + renders at once (each uses ~half the CPUs); extra jobs wait as queued
+    sse_max_s: float = 15 * 60  # one events stream lives at most this long; the browser reconnects with Last-Event-ID
+    retention_days: int = 30  # projects (files + rows) older than this are deleted; 0 keeps them forever
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
     elevenlabs_api_key: str = ""
@@ -21,11 +25,15 @@ class Settings(BaseSettings):
     llm_backend: str = "cli"  # "cli" Claude Code subscription (dev) · "api" Claude API (production) · "" off
     llm_model: str = "claude-opus-5-5"
     llm_model_cli: str = "opus"
+    # Cost estimate per project (report.cost). Check the current prices when they change.
+    llm_usd_per_mtok_in: float = 4.0  # claude-opus-5-5
+    llm_usd_per_mtok_out: float = 20.0
+    llm_usd_per_mtok_cache_read: float = 0.2
+    scribe_usd_per_hour: float = 0.40  # ElevenLabs Scribe API, plan-dependent
 
     # Cut rules (see CLAUDE.md): long pause = 0.8 s+, keep 0.2 s padding each side.
     min_pause_s: float = 0.8
     pause_pad_s: float = 0.2
-    silence_db: float = -35.0
 
     @model_validator(mode="after")
     def _llm_backend_fits_env(self) -> "Settings":

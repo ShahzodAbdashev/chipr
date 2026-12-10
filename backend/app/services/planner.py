@@ -7,7 +7,7 @@ Everything is validated here before it becomes an edit."""
 import math
 import re
 
-from app.services import overlays
+from app.services import overlays, timeline
 from app.services.rules import Op, word_span
 
 LANG = ("Write on-screen text (params) in the video's own language and spelling (Uzbek Latin if Uzbek). "
@@ -57,9 +57,11 @@ Answer ONLY JSON:
   "title": "<suggested title, video language>", "description": "<2-3 sentences, video language>",
   "chapters": [{{"at": <word>, "title": "<video language>"}}],
   "format": {{"main": "youtube|reels|both", "why": "<short>", "clips": [{{"from": <word>, "to": <word>, "why": "<short>"}}]}},
-  "suggestions": [{{"at": <word or null>, "text": "<short, concrete next step>"}}],
+  "suggestions": [{{"from": <word or null>, "to": <word or null>, "text": "<short, concrete next step>"}}],
   "edits": [{{"kind": "<template>", "from": <word>, "to": <word>, "params": {{}}, "why": "<short>", "confidence": 0-1}}]}}
-chapters only if the video is longer than 3 minutes; clips (30-60 s, self-contained) only for reels/both.
+chapters only if the video is longer than 3 minutes; clips (30-60 s, self-contained highlights) for reels/both, and
+for any video longer than 10 minutes. Suggestions are concrete and point at the words they are about (from..to), e.g.
+re-record an unclear explanation, show the code that is only talked about; whole-video ones have null.
 
 Duration: {duration:.1f} s
 NOTES from cleanup: {notes}
@@ -103,10 +105,16 @@ def cap_for(duration: float) -> int:
     return max(2, math.ceil(duration / 30))  # 2 per minute, a short video still gets its 2
 
 
+def cut_before(t: float, ops: list[Op]) -> float:
+    """Seconds the automatic cuts remove before source second t: source - this = draft time (#27)."""
+    cuts = timeline._union([(o.start, o.end) for o in ops if o.kind == "cut" and o.mode == "auto"])
+    return sum(max(0.0, min(b, t) - a) for a, b in cuts)
+
+
 def enhance_prompt(words: list[dict], ops: list[Op], notes: list[dict], duration: float) -> str:
     keep = kept_words(words, [o for o in ops if o.kind == "cut" and o.mode == "auto"])
     note_txt = "; ".join(f"#{n['at']} {n['type']}: {n['text']}" for n in notes) or "none"
-    return ENHANCE.format(cap=cap_for(duration), templates=overlays.prompt_catalogue(), lang=LANG,
+    return ENHANCE.format(cap=cap_for(duration - cut_before(duration, ops)), templates=overlays.prompt_catalogue(), lang=LANG,
                           duration=duration, notes=note_txt, transcript=packed(words, keep))
 
 
@@ -200,28 +208,32 @@ def cleanup_notes(answer: dict, words: list[dict]) -> list[dict]:
     return out
 
 
-def enhance_ops(answer: dict, words: list[dict], duration: float) -> list[Op]:
+def enhance_ops(answer: dict, words: list[dict], ops: list[Op], duration: float) -> list[Op]:
+    """ops: the edits so far. The cap counts the edited length, and an animation needs its first and last word
+    still in the video (#27)."""
     n, cands = len(words), []
+    keep = kept_words(words, [o for o in ops if o.kind == "cut" and o.mode == "auto"])
+    cap = cap_for(duration - cut_before(duration, ops))
     for e in answer.get("edits", []) if isinstance(answer.get("edits"), list) else []:
         if not isinstance(e, dict) or e.get("kind") not in overlays.TEMPLATES:
             continue
         t = overlays.TEMPLATES[e["kind"]]
         i, j = _idx(e.get("from"), n), _idx(e.get("to"), n)
         params = overlays.clean_params(e["kind"], p if isinstance(p := e.get("params"), dict) else {})
-        if i is None or j is None or j < i or params is None:
+        if i is None or j is None or j < i or params is None or i not in keep or j not in keep:
             continue
         a = words[i]["start"]
         b = min(duration, max(words[j]["end"], a + t.min_s), a + t.max_s)
-        if a < 2 and e["kind"] != "title":
+        if a - cut_before(a, ops) < 2 and e["kind"] != "title":  # first 2 s of the draft, not of the raw file
             continue
         cands.append(Op(e["kind"], a, b, times(str(e.get("why", "")), words)[:200], _conf(e), "proposed", "animation", params,
                         {"source": "claude", "stage": "enhance", "words": [i, j]}))
-    # most confident first, no two on screen at once, at most cap_for(duration)
-    ops: list[Op] = []
+    # most confident first, no two on screen at once, at most cap
+    out: list[Op] = []
     for o in sorted(cands, key=lambda o: -o.confidence):
-        if len(ops) < cap_for(duration) and not any(o.start < x.end and x.start < o.end for x in ops):
-            ops.append(o)
-    return sorted(ops, key=lambda o: o.start)
+        if len(out) < cap and not any(o.start < x.end and x.start < o.end for x in out):
+            out.append(o)
+    return sorted(out, key=lambda o: o.start)
 
 
 def report(answer: dict, words: list[dict]) -> dict:
@@ -247,8 +259,17 @@ def report(answer: dict, words: list[dict]) -> dict:
         "description": str(answer.get("description", ""))[:600],
         "chapters": [{"at": t, "title": str(c.get("title", ""))[:80]} for c in lst("chapters") if (t := at(c.get("at"))) is not None],
         "format": {"main": str(fmt.get("main", ""))[:10], "why": times(str(fmt.get("why", "")), words)[:300], "clips": clips},
-        "suggestions": [{"at": at(s.get("at")), "text": times(str(s.get("text", "")), words)[:300]} for s in lst("suggestions") if s.get("text")],
+        "suggestions": [suggestion(x, words) for x in lst("suggestions") if x.get("text")],
     }
+
+
+def suggestion(x: dict, words: list[dict]) -> dict:
+    """{"at", "end", "text"}: the time range (source seconds) the UI seeks to, or None for the whole video."""
+    i = _idx(x.get("from", x.get("at")), len(words))
+    j = _idx(x.get("to"), len(words))
+    j = j if i is not None and j is not None and j >= i else i
+    return {"at": None if i is None else round(words[i]["start"], 2), "end": None if j is None else round(words[j]["end"], 2),
+            "text": times(str(x.get("text", "")), words)[:300]}
 
 
 def _conf(e: dict) -> float:

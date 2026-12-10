@@ -46,7 +46,8 @@ line-length = 110
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "ASYNC", "UP", "RUF100"]
-ignore = ["E501"]  # long lines are fine: line-length guides the formatter only
+# E501: line-length guides the formatter only. ASYNC109: media._run takes a timeout on purpose (kills ffmpeg on expiry)
+ignore = ["E501", "ASYNC109"]
 per-file-ignores = { "tests/*" = ["ASYNC"] }  # blocking calls in async tests are fine
 
 [tool.mypy]

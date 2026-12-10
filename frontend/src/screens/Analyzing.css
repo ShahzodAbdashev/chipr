@@ -9,11 +9,13 @@
 .an-title { display: flex; flex-direction: column; gap: 8px; max-width: 760px; }
 .an-title h1 { margin: 0; font-weight: 800; font-size: 40px; line-height: 46px; letter-spacing: -0.02em; }
 .an-title p { margin: 0; font-size: 16px; line-height: 24px; color: var(--color-fg-muted); }
-.an-legend { display: flex; gap: 20px; font-size: 13px; color: var(--color-fg-muted); }
+.an-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13px; color: var(--color-fg-muted); }
 .an-legend span { display: inline-flex; align-items: center; gap: 8px; }
 .an-legend i { width: 20px; height: 0; border-top: 2px solid var(--color-success); }
 .an-legend i.an-legend--working { border-top-style: dashed; border-top-color: var(--color-accent); }
 .an-legend i.an-legend--waiting { border-top-style: dashed; border-top-color: rgba(255,255,255,0.30); }
+.an-legend i.an-legend--skipped { border-top-color: rgba(255,255,255,0.30); }
+.an-legend i.an-legend--failed { border-top-color: var(--color-danger); }
 
 .an-scroll { overflow-x: auto; }
 .an-canvas { position: relative; width: 1312px; height: 760px; margin: 0 auto; }
@@ -24,6 +26,8 @@
 .an-arrow--accent, .an-arrow--working { stroke: var(--color-accent); }
 .an-arrow--done { stroke: var(--color-success); }
 .an-arrow--waiting { stroke: rgba(255,255,255,0.30); stroke-dasharray: 6 6; }
+.an-arrow--skipped { stroke: rgba(255,255,255,0.30); }
+.an-arrow--failed { stroke: var(--color-danger); }
 .an-arrow--working path { stroke-dasharray: 6 6; animation: an-flow .8s linear infinite; }
 @keyframes an-flow { to { stroke-dashoffset: -12; } }
 
@@ -46,6 +50,9 @@
 .an-node--done .an-node__icon, .an-node--done .an-node__status { color: var(--color-success); }
 .an-node--working { border: 1.5px solid var(--color-accent); box-shadow: 0 0 0 3px rgba(63,156,251,0.20); }
 .an-node--waiting .an-node__name { color: var(--color-fg-muted); }
+.an-node--skipped .an-node__name, .an-node--skipped .an-node__icon { color: var(--color-fg-disabled); }
+.an-node--failed { border-color: var(--color-danger); }
+.an-node--failed .an-node__icon, .an-node--failed .an-node__status { color: var(--color-danger); }
 .an-node--builder.an-node--waiting { border: 1px dashed rgba(255,255,255,0.30); }
 
 .an-bar { position: absolute; left: 674px; width: 294px; height: 4px; border-radius: 999px; background: var(--color-surface-3); overflow: hidden; }

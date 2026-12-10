@@ -9,15 +9,16 @@ export interface ApiOp {
   op_id: string; agent: string; kind: string; start: number; end: number
   why: string; params: P; confidence: number; mode: 'auto' | 'proposed'; decision: 'keep' | 'undo' | null
 }
-export interface RenderState { state: 'queued' | 'rendering' | 'ready' | 'failed'; version?: number; duration?: number; error?: string }
+export interface RenderState { state: 'queued' | 'rendering' | 'ready' | 'failed'; version?: number; duration?: number; error?: string; pct?: number }
 export interface Report {
   summary?: string; degraded?: string[]; topic?: string; title?: string; description?: string
   chapters?: { at: number; title: string }[]
   format?: { main: string; why: string; clips: { start: number; end: number; why: string }[] }
-  suggestions?: { at: number | null; text: string }[]
+  suggestions?: { at: number | null; end?: number | null; text: string }[]
   notes?: { t: number; type: string; text: string }[]
   quality?: { overall: number; audio?: { score: number; issues: string[] }; video: { score: number; issues: string[] } }
-  length?: { raw: number; draft: number; saved: number }
+  length?: { raw: number; draft: number; saved: number; recommended?: number; why?: string; parts?: { start: number; end: number; title: string }[] }
+  cost?: { usd: number; steps: Record<string, { usd: number; input_tokens?: number; output_tokens?: number; audio_s?: number }> }
 }
 export interface ApiProject {
   id: string; filename: string; status: string; duration: number | null
@@ -61,6 +62,12 @@ export async function retryProject(id: string): Promise<ApiProject> {
   return r.json()
 }
 
+// Delete my video: upload, renders and project rows. 409 while it is still being edited.
+export async function deleteProject(id: string): Promise<void> {
+  const r = await fetch(`${API}/api/projects/${id}`, { method: 'DELETE' })
+  if (!r.ok && r.status !== 404) throw new Error(safeDetail(await r.text()) ?? `Not deleted (${r.status})`)
+}
+
 export async function getTimeline(id: string): Promise<ApiTimeline> {
   const r = await fetch(`${API}/api/projects/${id}/timeline`)
   if (!r.ok) throw new Error(safeDetail(await r.text()) ?? `Timeline failed (${r.status})`)
@@ -82,8 +89,10 @@ export async function startRender(id: string, which: Which): Promise<void> {
 }
 
 // Poll until the render is no longer queued/rendering. Returns the finished project (state ready or failed).
-export async function waitRender(id: string, which: Which, ms = 1500, timeoutMs = 15 * 60_000): Promise<ApiProject> {
-  const until = Date.now() + timeoutMs
+// onPct gets the server's progress (0-100); the timeout counts from the last time it moved, so long exports finish.
+export async function waitRender(id: string, which: Which, onPct?: (pct: number) => void, ms = 1500, timeoutMs = 15 * 60_000): Promise<ApiProject> {
+  let until = Date.now() + timeoutMs
+  let last = -1
   for (;;) {
     if (Date.now() > until) throw new Error('The render is taking too long. Try again, or reload the page.')
     await new Promise((r) => setTimeout(r, ms))
@@ -94,14 +103,41 @@ export async function waitRender(id: string, which: Which, ms = 1500, timeoutMs 
       if (e instanceof TypeError) continue // server down (crash, restart): keep asking until it is back or the timeout
       throw e
     }
-    const st = p.renders?.[which]?.state
-    if (st === 'ready' || st === 'failed') return p
+    const r = p.renders?.[which]
+    if (r?.state === 'ready' || r?.state === 'failed') return p
+    const pct = r?.pct ?? 0
+    if (pct > last) {
+      last = pct
+      until = Date.now() + timeoutMs
+      onPct?.(pct)
+    }
   }
 }
 
-export const media = (id: string, name: string, v?: number) => `${API}/api/projects/${id}/media/${name}${v ? `?v=${v}` : ''}`
+// dl: name for the downloaded file (export files only); the server sends it as Content-Disposition, since
+// <a download> is ignored across origins
+export function media(id: string, name: string, v?: number, dl?: string) {
+  const q = [v ? `v=${v}` : '', dl ? `dl=${encodeURIComponent(dl)}` : ''].filter(Boolean).join('&')
+  return `${API}/api/projects/${id}/media/${name}${q ? `?${q}` : ''}`
+}
+
+// File name for a download: letters of any script and digits (#35), else the upload name, else "video"
+const slug = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')
+export const fileStem = (title: string, upload: string) => slug(title) || slug(upload.replace(/\.[^.]+$/, '')) || 'video'
+
+// Size of the exported file, as render.py makes it: 16:9 = source frame, at most 1080 high; 9:16 = face crop of the
+// source, at most 1920 high. Never upscaled.
+export function exportSize(src: { width: number; height: number }, tall: boolean): [number, number] {
+  const even = (x: number) => Math.max(2, Math.floor(x / 2) * 2)
+  let [w, h] = [src.width, src.height]
+  if (tall) [w, h] = w / h > 9 / 16 ? [h * 9 / 16, h] : [w, w * 16 / 9]
+  const max = tall ? 1920 : 1080
+  return h <= max ? [even(w), even(h)] : [even(w * max / h), even(max)]
+}
 
 export const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+// "02:10–02:40", or "02:10" when there is no (longer) end
+export const span = (a: number, b?: number | null) => mmss(a) + (b != null && Math.floor(b) > Math.floor(a) ? `–${mmss(b)}` : '')
 
 const list = (v: P[string]) => (Array.isArray(v) ? v.join(' · ') : '')
 const LABEL: Record<string, (o: ApiOp) => string> = {
@@ -132,6 +168,8 @@ export function toEdit(op: ApiOp): Edit {
     at: WHOLE.has(op.kind) ? 'Whole video' : `${mmss(op.start)}–${mmss(op.end)}`,
     title: LABEL[op.kind]?.(op) ?? op.why,
     applied: op.mode === 'auto',
+    confidence: op.confidence,
+    ...(WHOLE.has(op.kind) ? {} : { start: op.start, end: op.end }),
     why: `${op.kind === 'cut' ? '' : op.why + ' · '}${op.mode === 'auto' ? `Applied automatically · ${sure}` : `Suggested · ${sure}, keep it to apply`}`,
   }
 }
@@ -152,6 +190,7 @@ export function projectPatch(p: ApiProject) {
     previewUrl: draft?.version ? media(p.id, 'draft.mp4', draft.version) : media(p.id, 'proxy.mp4'),
     report: p.report ?? undefined,
     draft,
+    size: p.meta ?? undefined,
     version: 'd1',
   }
 }

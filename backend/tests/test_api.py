@@ -102,6 +102,11 @@ async def test_upload_runs_pipeline_and_makes_cuts(client, sample_video):
     assert p["renders"]["export_916"]["state"] == "ready", p["renders"]
     r = await client.get(f"/api/projects/{pid}/media/export_916.mp4")
     assert r.status_code == 200 and "export_916.mp4" in r.headers["content-disposition"]
+    # download name from the title, any script (#35); RFC 5987 filename* for non-ASCII, nothing unsafe gets through
+    r = await client.get(f"/api/projects/{pid}/media/export_916.srt", params={"dl": "Урок 1: «основы»/../x"})
+    assert r.headers["content-disposition"] == "attachment; filename*=utf-8''%D0%A3%D1%80%D0%BE%D0%BA-1-%D0%BE%D1%81%D0%BD%D0%BE%D0%B2%D1%8B-x.srt"
+    r = await client.get(f"/api/projects/{pid}/media/export_916.mp4", params={"dl": "???"})
+    assert r.headers["content-disposition"] == 'attachment; filename="export_916.mp4"'
     assert duration_of(client.app, pid, "export_916.mp4") == pytest.approx(4.2, abs=0.15)
 
 
@@ -124,8 +129,9 @@ async def test_ai_path_with_fake_scribe_and_claude(client, sample_video, monkeyp
 
     prompts = []
 
-    async def fake_ask(prompt, _settings):
+    async def fake_ask(prompt, _settings, usage=None):
         prompts.append(prompt)
+        usage.append({"model": "opus", "input_tokens": 1000, "output_tokens": 200, "usd": 0.008})
         if "clean up a raw" in prompt:
             return {"summary": "Short intro, repeat at words 2-3.", "verdicts": {"r1": "cut"},
                     "edits": [{"kind": "cut", "from": 2, "to": 2, "reason": "repeat", "why": "said twice", "confidence": 0.9}],
@@ -160,6 +166,10 @@ async def test_ai_path_with_fake_scribe_and_claude(client, sample_video, monkeyp
     assert p["report"]["notes"][0]["type"] == "forgot" and p["report"]["topic"] == "REST API"
     assert p["report"]["summary"] == "Short intro, repeat at 00:02–00:02." and p["report"]["degraded"] == []
     assert p["renders"]["draft"]["state"] == "ready"
+    cost = p["report"]["cost"]  # #44: Claude tokens per step + Scribe audio seconds, USD from config prices
+    assert cost["steps"]["cleanup"]["input_tokens"] == 1000 and cost["steps"]["enhance"]["usd"] == 0.008
+    assert cost["steps"]["speech"]["audio_s"] == pytest.approx(6.0, abs=0.1)
+    assert cost["usd"] == pytest.approx(0.016 + 6 / 3600 * 0.40, abs=1e-4)
 
     # keep the proposed title -> it is in the next render's subtitles
     await client.patch(f"/api/projects/{pid}/ops/{by_kind['title'][0]['op_id']}", json={"decision": "keep"})
@@ -179,7 +189,7 @@ async def test_failed_ai_steps_are_listed_in_the_report(client, sample_video, mo
     async def fake_transcribe(*_):
         return {"language": "uzb", "text": "", "words": [{"w": "Salom", "start": 2.0, "end": 2.4}], "events": []}
 
-    async def down(*_):
+    async def down(*_, **_k):
         raise TimeoutError
 
     monkeypatch.setattr(scribe, "transcribe", fake_transcribe)
@@ -242,14 +252,57 @@ async def test_project_id_must_be_uuid_hex(client, pid):
     assert (await client.post(f"/api/projects/{pid}/retry")).status_code == 404
 
 
+def project_dirs(client) -> set[str]:
+    d = client.app.state.settings.data_dir / "projects"
+    return {p.name for p in d.iterdir()} if d.is_dir() else set()
+
+
+# not a video; an HLS playlist named .mp4 that would make ffmpeg fetch a URL / read a local file (#41)
+@pytest.mark.parametrize("body", [b"not a video at all", b"#EXTM3U\n#EXTINF:1,\nhttp://169.254.169.254/x.ts\n",
+                                  b"#EXTM3U\n#EXTINF:1,\nfile:///etc/passwd\n"])
+async def test_non_video_upload_is_refused_with_plain_message(client, body):
+    before = project_dirs(client)
+    r = await client.post("/api/projects", files={"file": ("broken.mp4", body, "video/mp4")})
+    assert r.status_code == 415 and r.json()["detail"] == "This file could not be read as a video. Try another file."
+    assert project_dirs(client) == before  # nothing left on disk, no project row, no job
+
+
+async def test_oversize_upload_is_refused_before_reading(client, monkeypatch):
+    before = project_dirs(client)
+    # Content-Length says 1 TB; the body is garbage that would fail to parse if it were read
+    r = await client.post("/api/projects", content=b"garbage", headers={
+        "content-length": str(10**12), "content-type": "multipart/form-data; boundary=x"})
+    assert r.status_code == 413 and r.json()["detail"] == "The file is larger than 2 GB"
+    # no Content-Length to go by (or it lies low): the copy stops at the limit
+    monkeypatch.setattr(client.app.state.settings, "max_upload_bytes", 10)
+    r = await client.post("/api/projects", files={"file": ("big.mp4", b"x" * 1000, "video/mp4")})
+    assert r.status_code == 413
+    assert project_dirs(client) == before
+
+
+async def test_too_long_video_is_refused(client, sample_video, monkeypatch):
+    monkeypatch.setattr(client.app.state.settings, "max_duration_s", 3.0)  # the sample is 6 s
+    before = project_dirs(client)
+    with sample_video.open("rb") as f:
+        r = await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})
+    assert r.status_code == 413 and "can be edited" in r.json()["detail"]
+    assert project_dirs(client) == before
+
+
 @pytest.mark.logged_errors("pipeline failed")
-async def test_corrupt_upload_fails_with_plain_message_and_retry(client):
-    r = await client.post("/api/projects", files={"file": ("broken.mp4", b"not a video at all", "video/mp4")})
-    pid = r.json()["id"]
+async def test_failed_pipeline_has_plain_message_and_retry(client, sample_video, monkeypatch):
+    from app.services import media
+
+    async def broken(*_a, **_k):
+        raise media.MediaError("ffmpeg failed: /secret/path")
+
+    with sample_video.open("rb") as f:
+        monkeypatch.setattr(media, "make_proxy", broken)
+        pid = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()["id"]
     assert (await client.get(f"/api/projects/{pid}")).json()["status"] == "failed"
     ev = (await client.get(f"/api/projects/{pid}/events")).text
     assert "This file could not be read as a video. Try another file." in ev
-    assert "ffprobe" not in ev and str(client.app.state.settings.data_dir) not in ev  # no server details
+    assert "/secret" not in ev and str(client.app.state.settings.data_dir) not in ev  # no server details
 
     r = await client.post(f"/api/projects/{pid}/retry")
     assert r.status_code == 202 and r.json()["id"] == pid
@@ -302,7 +355,7 @@ async def test_startup_marks_crashed_jobs_failed(client):
         s.add_all([Project(id=ids["a"], filename="a.mp4", status="processing"),
                    Project(id=ids["b"], filename="b.mp4", status="uploaded"),
                    Project(id=ids["c"], filename="c.mp4", status="ready",
-                           renders={"draft": {"state": "rendering", "version": 1, "duration": 3.0},
+                           renders={"draft": {"state": "rendering", "version": 1, "duration": 3.0, "pct": 40},
                                     "export": {"state": "queued"}, "export_916": {"state": "ready", "version": 1}})])
         await s.commit()
     app = create_app(client.app.state.settings)
@@ -318,3 +371,153 @@ async def test_startup_marks_crashed_jobs_failed(client):
     assert ps["c"].renders["draft"] == {"state": "failed", "version": 1, "duration": 3.0, "error": msg}
     assert ps["c"].renders["export"] == {"state": "failed", "error": msg}
     assert ps["c"].renders["export_916"]["state"] == "ready"
+
+
+async def test_render_progress_is_saved_while_rendering(client, sample_video, monkeypatch):
+    """#36: the UI polls renders[which].pct; it is committed as the render goes, once per whole percent."""
+    from app import repo
+    from app.services import render as render_mod
+
+    with sample_video.open("rb") as f:
+        pid = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()["id"]
+    seen = []
+
+    async def fake(*args):
+        progress = args[-1]
+        for x in (0.0, 0.25, 0.257, 0.6, 1.0):
+            await progress(x)
+            async with client.app.state.sessionmaker() as s:  # what GET /projects/{id} sees meanwhile
+                seen.append((await repo.get_project(s, pid)).renders["export"].get("pct"))
+        return 3.0
+
+    monkeypatch.setattr(render_mod, "render", fake)
+    await client.post(f"/api/projects/{pid}/render/export")
+    assert seen == [0, 25, 25, 60, 100]
+    export = (await client.get(f"/api/projects/{pid}")).json()["renders"]["export"]
+    assert export["state"] == "ready" and "pct" not in export
+
+
+async def test_new_ops_follow_logged_decisions(client, sample_video):
+    """#39: users undid most pause cuts -> the next video only suggests them (earlier tests add a few decisions)."""
+    from sqlalchemy import delete
+
+    from app.db import DecisionLog
+    from app.services import calibration
+
+    with sample_video.open("rb") as f:
+        old = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()["id"]
+    sm = client.app.state.sessionmaker
+    async with sm() as s:
+        s.add_all(DecisionLog(project_id=old, op_id=f"x{i}", kind="cut", mode="auto", confidence=0.95,
+                              decision="undo" if i < 15 else "keep", signals={"rule": "pause"})
+                  for i in range(calibration.MIN_N))
+        await s.commit()
+    try:
+        with sample_video.open("rb") as f:
+            p = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()
+        p = (await client.get(f"/api/projects/{p['id']}")).json()
+        pauses = [o for o in p["ops"] if o["kind"] == "cut"]
+        assert pauses and all(o["mode"] == "proposed" and "only suggested: users undid" in o["why"] for o in pauses)
+    finally:  # the log is shared by the whole test session
+        async with sm() as s:
+            await s.execute(delete(DecisionLog).where(DecisionLog.op_id.like("x%")))
+            await s.commit()
+
+
+async def test_job_limit_queues_the_second_job(client, monkeypatch):
+    import asyncio
+
+    from sqlalchemy import select
+
+    from app.db import JobEvent, Project
+    from app.services import pipeline
+
+    running, peak = 0, 0
+
+    async def fake_pipeline(*_):
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.2)
+        running -= 1
+
+    monkeypatch.setattr(pipeline, "_slots", asyncio.Semaphore(1))
+    monkeypatch.setattr(pipeline, "_run_pipeline", fake_pipeline)
+    ids = ["d" * 32, "e" * 32]
+    sm = client.app.state.sessionmaker
+    async with sm() as s:
+        s.add_all([Project(id=i, filename="x.mp4", status="uploaded") for i in ids])
+        await s.commit()
+    cfg = client.app.state.settings
+    await asyncio.gather(*(pipeline.run(i, sm, cfg) for i in ids))
+    assert peak == 1
+    async with sm() as s:
+        evs = (await s.execute(select(JobEvent).where(JobEvent.project_id.in_(ids)))).scalars().all()
+        for i in ids:
+            await s.delete(await s.get(Project, i))
+        await s.commit()
+    assert [(e.project_id, e.message) for e in evs] == [(ids[1], pipeline.QUEUED)]  # the second one says it waits
+
+
+async def test_events_stream_ends_after_max_lifetime(client, monkeypatch):
+    from app.db import Project
+
+    pid = "f" * 32
+    async with client.app.state.sessionmaker() as s:
+        s.add(Project(id=pid, filename="x.mp4", status="processing"))  # stuck: never ready, never failed
+        await s.commit()
+    monkeypatch.setattr(client.app.state.settings, "sse_max_s", 0.5)
+    r = await client.get(f"/api/projects/{pid}/events", headers={"Last-Event-ID": "junk"})
+    assert r.status_code == 200 and "event: end" not in r.text  # closed; the browser reconnects
+    assert (await client.delete(f"/api/projects/{pid}")).status_code == 409  # still "processing": not deleted
+
+
+async def test_delete_removes_files_and_rows_keeps_decision_log(client, sample_video):
+    from sqlalchemy import func, select
+
+    from app.db import DecisionLog, EditOp, JobEvent
+
+    with sample_video.open("rb") as f:
+        pid = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()["id"]
+    await client.patch(f"/api/projects/{pid}/ops/op2", json={"decision": "undo"})
+    d = client.app.state.settings.data_dir / "projects" / pid
+    assert (d / "draft.mp4").is_file()
+
+    assert (await client.delete(f"/api/projects/{pid}")).status_code == 204
+    assert not d.exists()
+    assert (await client.get(f"/api/projects/{pid}")).status_code == 404
+    assert (await client.get(f"/api/projects/{pid}/media/draft.mp4")).status_code == 404
+    assert (await client.delete(f"/api/projects/{pid}")).status_code == 404
+    async with client.app.state.sessionmaker() as s:
+        n = {m.__name__: (await s.execute(select(func.count()).select_from(m).where(m.project_id == pid))).scalar()
+             for m in (EditOp, JobEvent, DecisionLog)}
+    assert n == {"EditOp": 0, "JobEvent": 0, "DecisionLog": 1}  # training data stays, without any file
+
+
+async def test_retention_deletes_old_projects_but_never_running_ones(client, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.db import Project
+    from app.services import pipeline
+
+    cfg = client.app.state.settings
+    old = datetime.now(UTC) - timedelta(days=40)
+    rows = {"1" * 32: ("ready", None, old), "2" * 32: ("processing", None, old),
+            "3" * 32: ("ready", {"export": {"state": "rendering"}}, old), "4" * 32: ("ready", None, datetime.now(UTC))}
+    sm = client.app.state.sessionmaker
+    async with sm() as s:
+        for i, (st, renders, at) in rows.items():
+            s.add(Project(id=i, filename="x.mp4", status=st, renders=renders, created_at=at))
+            (cfg.data_dir / "projects" / i).mkdir(parents=True)
+        await s.commit()
+    monkeypatch.setattr(cfg, "retention_days", 0)
+    assert await pipeline.cleanup_old(sm, cfg) == 0  # 0 = keep forever
+    monkeypatch.setattr(cfg, "retention_days", 30)
+    assert await pipeline.cleanup_old(sm, cfg) == 1
+    async with sm() as s:
+        left = {i for i in rows if await s.get(Project, i) is not None}
+        for i in left:
+            await s.delete(await s.get(Project, i))
+        await s.commit()
+    assert left == {"2" * 32, "3" * 32, "4" * 32}
+    assert not (cfg.data_dir / "projects" / ("1" * 32)).exists() and (cfg.data_dir / "projects" / ("2" * 32)).is_dir()

@@ -17,7 +17,15 @@ def extract_json(text: str) -> dict:
     return json.loads(text[a : b + 1])
 
 
-async def ask_json(prompt: str, settings: Settings) -> dict:
+def _cost(model: str, inp: int, out: int, cache_read: int, cache_write: int, settings: Settings) -> dict:
+    usd = ((inp + cache_write * 1.25) * settings.llm_usd_per_mtok_in + out * settings.llm_usd_per_mtok_out
+           + cache_read * settings.llm_usd_per_mtok_cache_read) / 1e6
+    return {"model": model, "input_tokens": inp, "output_tokens": out, "cache_read_tokens": cache_read,
+            "cache_write_tokens": cache_write, "usd": round(usd, 4)}
+
+
+async def ask_json(prompt: str, settings: Settings, usage: list[dict] | None = None) -> dict:
+    """usage: each call appends its tokens and a USD estimate (from config prices) here."""
     if settings.llm_backend == "cli":
         # dev only: subscription terms don't allow serving customers this way.
         # Isolated: no tools, no user/project settings (hooks, plugins), cwd outside any repo so no CLAUDE.md is
@@ -28,10 +36,20 @@ async def ask_json(prompt: str, settings: Settings) -> dict:
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             cwd=tempfile.gettempdir(),
         )
-        out, err = await asyncio.wait_for(proc.communicate(prompt.encode()), timeout=600)
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(prompt.encode()), timeout=600)
+        except BaseException:  # timeout or cancelled: don't leave the CLI running
+            proc.kill()
+            await proc.wait()
+            raise
         if proc.returncode != 0:
             raise LLMError(f"claude cli failed: {err.decode()[-300:]}")
-        return extract_json(json.loads(out)["result"])
+        body = json.loads(out)
+        if usage is not None:
+            u = body.get("usage") or {}
+            usage.append(_cost(settings.llm_model_cli, u.get("input_tokens", 0), u.get("output_tokens", 0),
+                               u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0), settings))
+        return extract_json(body["result"])
     if settings.llm_backend == "api":
         import anthropic
 
@@ -39,6 +57,10 @@ async def ask_json(prompt: str, settings: Settings) -> dict:
         msg = await client.messages.create(
             model=settings.llm_model, max_tokens=16000, messages=[{"role": "user", "content": prompt}]
         )
+        if usage is not None:
+            u = msg.usage
+            usage.append(_cost(settings.llm_model, u.input_tokens, u.output_tokens, u.cache_read_input_tokens or 0,
+                               u.cache_creation_input_tokens or 0, settings))
         if msg.stop_reason == "max_tokens":
             raise LLMError("answer cut off at max_tokens=16000, JSON is incomplete")
         return extract_json(next(b.text for b in msg.content if b.type == "text"))

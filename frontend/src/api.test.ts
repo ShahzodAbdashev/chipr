@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { decideOp, getProject, media, mmss, projectPatch, retryProject, toEdit, waitRender, type ApiOp, type ApiProject } from './api'
+import { decideOp, deleteProject, exportSize, fileStem, getProject, media, mmss, projectPatch, retryProject, span, toEdit, waitRender, type ApiOp, type ApiProject } from './api'
 
 const op = (o: Partial<ApiOp>): ApiOp => ({
   op_id: 'op1', agent: 'cut', kind: 'cut', start: 0, end: 1, why: 'Long pause (1.0 s)', params: {},
@@ -17,7 +17,7 @@ describe('mmss', () => {
 describe('toEdit', () => {
   it('cut: the reason is the title, mode and confidence are the why', () => {
     const e = toEdit(op({ start: 12, end: 14.5 }))
-    expect(e).toMatchObject({ id: 'op1', kind: 'Cut', at: '00:12–00:14', title: 'Long pause (1.0 s)' })
+    expect(e).toMatchObject({ id: 'op1', kind: 'Cut', at: '00:12–00:14', title: 'Long pause (1.0 s)', start: 12, end: 14.5, confidence: 0.9 })
     expect(e.why).toBe('Applied automatically · 90% sure')
     expect(e.applied).toBe(true)
   })
@@ -32,13 +32,42 @@ describe('toEdit', () => {
   })
 
   it('whole-video edits', () => {
-    expect(toEdit(op({ kind: 'voice', agent: 'sound', start: 0, end: 98 }))).toMatchObject({ kind: 'Sound', at: 'Whole video' })
+    const v = toEdit(op({ kind: 'voice', agent: 'sound', start: 0, end: 98 }))
+    expect(v).toMatchObject({ kind: 'Sound', at: 'Whole video' })
+    expect(v.start).toBeUndefined() // no place to jump to
     expect(toEdit(op({ kind: 'captions', agent: 'captions' }))).toMatchObject({ kind: 'Captions', at: 'Whole video' })
   })
 
   it('every template has a label', () => {
     for (const kind of ['title', 'term', 'steps', 'compare', 'number', 'flow', 'note', 'recap', 'emphasis', 'speed', 'reframe'])
       expect(toEdit(op({ kind, why: 'WHY' })).title).not.toBe('WHY')
+  })
+})
+
+describe('fileStem (#35)', () => {
+  it('keeps Cyrillic, Uzbek and Latin letters', () => {
+    expect(fileStem('Урок 4: REST API', 'x.mp4')).toBe('урок-4-rest-api')
+    expect(fileStem('Oʻzbek tili · 1-dars', 'x.mp4')).toBe('oʻzbek-tili-1-dars')
+  })
+  it('falls back to the upload name, then to "video"', () => {
+    expect(fileStem('!!! ···', 'Лекция_2.MOV')).toBe('лекция-2')
+    expect(fileStem('', '...')).toBe('video')
+  })
+  it('media() adds the download name', () => {
+    expect(media('abc', 'export.mp4', 2, 'урок')).toMatch(/export\.mp4\?v=2&dl=%D1%83%D1%80%D0%BE%D0%BA$/)
+    expect(media('abc', 'export.srt', undefined, 'a b')).toMatch(/export\.srt\?dl=a%20b$/)
+  })
+})
+
+describe('exportSize (#14): what the render really makes, never upscaled', () => {
+  it('16:9 keeps the source frame, at most 1080 high', () => {
+    expect(exportSize({ width: 1280, height: 720 }, false)).toEqual([1280, 720])
+    expect(exportSize({ width: 3840, height: 2160 }, false)).toEqual([1920, 1080])
+  })
+  it('9:16 crops the full height of a wide source, at most 1920 high', () => {
+    expect(exportSize({ width: 1280, height: 720 }, true)).toEqual([404, 720])
+    expect(exportSize({ width: 3840, height: 2160 }, true)).toEqual([1080, 1920])
+    expect(exportSize({ width: 1080, height: 1920 }, true)).toEqual([1080, 1920])
   })
 })
 
@@ -97,6 +126,17 @@ describe('server calls', () => {
     await expect(decideOp('abc', 'op1', 'keep')).rejects.toThrow()
   })
 
+  it('deleteProject sends DELETE; gone already is fine; 409 says why', async () => {
+    const calls = stubFetch([200, null])
+    await expect(deleteProject('abc')).resolves.toBeUndefined()
+    expect(calls[0][0]).toMatch(/\/api\/projects\/abc$/)
+    expect(calls[0][1]?.method).toBe('DELETE')
+    stubFetch([404, { detail: 'Project not found' }])
+    await expect(deleteProject('abc')).resolves.toBeUndefined()
+    stubFetch([409, { detail: 'The video is still being edited.' }])
+    await expect(deleteProject('abc')).rejects.toThrow('still being edited')
+  })
+
   it('getProject: unknown id has a plain message', async () => {
     stubFetch([404, { detail: 'Project not found' }])
     await expect(getProject('nope')).rejects.toThrow(/does not exist/)
@@ -104,9 +144,9 @@ describe('server calls', () => {
 
   it('waitRender stops on failed and gives up after the timeout', async () => {
     stubFetch([200, { renders: { draft: { state: 'rendering' } } }], [200, { renders: { draft: { state: 'failed', error: 'x' } } }])
-    expect((await waitRender('abc', 'draft', 1)).renders?.draft?.state).toBe('failed')
+    expect((await waitRender('abc', 'draft', undefined, 1)).renders?.draft?.state).toBe('failed')
     stubFetch([200, { renders: { draft: { state: 'rendering' } } }])
-    await expect(waitRender('abc', 'draft', 1, 20)).rejects.toThrow(/too long/)
+    await expect(waitRender('abc', 'draft', undefined, 1, 20)).rejects.toThrow(/too long/)
   })
 
   it('waitRender keeps polling while the server is down (crash, restart) and shows its message after', async () => {
@@ -115,6 +155,26 @@ describe('server calls', () => {
       if (++n < 3) throw new TypeError('Failed to fetch')
       return new Response(JSON.stringify({ renders: { draft: { state: 'failed', error: 'The server restarted during the render.' } } }))
     })
-    expect((await waitRender('abc', 'draft', 1)).renders?.draft?.error).toMatch(/restarted/)
+    expect((await waitRender('abc', 'draft', undefined, 1)).renders?.draft?.error).toMatch(/restarted/)
+  })
+
+  it('waitRender passes on the real progress and waits as long as it moves', async () => {
+    let n = 0
+    vi.stubGlobal('fetch', async () => {
+      n++
+      await new Promise((r) => setTimeout(r, 15))
+      const draft = n < 5 ? { state: 'rendering', pct: n * 20 } : { state: 'ready', version: 2 }
+      return new Response(JSON.stringify({ renders: { draft } }))
+    })
+    const seen: number[] = []
+    // each poll takes longer than the 10 ms timeout, but the progress moved every time
+    expect((await waitRender('abc', 'draft', (p) => seen.push(p), 1, 10)).renders?.draft?.state).toBe('ready')
+    expect(seen).toEqual([20, 40, 60, 80])
+  })
+
+  it('span shows a time range, or one time', () => {
+    expect(span(130, 160)).toBe('02:10–02:40')
+    expect(span(5, null)).toBe('00:05')
+    expect(span(5.2, 5.8)).toBe('00:05')
   })
 })

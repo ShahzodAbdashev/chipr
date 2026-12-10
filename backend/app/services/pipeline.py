@@ -8,6 +8,9 @@ import hashlib
 import json
 import logging
 import re
+import shutil
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
 
@@ -17,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app import repo
 from app.config import Settings
 from app.db import EditOp, JobEvent, Project
-from app.services import llm, media, overlays, planner, quality, render, rules, scribe, timeline
+from app.services import calibration, llm, media, overlays, planner, quality, render, rules, scribe, timeline
 from app.services.rules import Op
 
 log = logging.getLogger(__name__)
@@ -26,12 +29,18 @@ OVERLAY_KINDS = frozenset(overlays.TEMPLATES)
 RENDERS = {"draft": ("proxy.mp4", "draft.mp4", 720, 26, None), "export": ("source", "export.mp4", 1080, 20, None),
            "export_916": ("source", "export_916.mp4", 1920, 20, 9 / 16)}
 _locks: dict[str, asyncio.Lock] = {}  # ponytail: in-process lock; a job queue owns this once workers are separate
+# ponytail: in-process job limit, jobs live only in this process (recover() fails them after a restart). Upgrade path
+# (#42): a durable queue (arq on Redis, or Hatchet/Temporal) with N worker processes, job state in Postgres, a
+# Postgres advisory lock per project instead of _locks; recover() then only re-queues instead of failing.
+_slots: asyncio.Semaphore | None = None
+QUEUED = "Waiting in line: other videos are being edited. Yours starts soon."
 PROJECT_ID = re.compile(r"[0-9a-f]{32}")  # uuid4().hex
 BAD_FILE = "This file could not be read as a video. Try another file."
 FAILED = "Something went wrong while editing this video. Press Retry."
 RESTARTED = "The server restarted while this video was being analyzed. Press Retry."
 RENDER_FAILED = "The render failed. Press Update draft again."
 RENDER_RESTARTED = "The server restarted during the render. Press Update draft again."
+RUNNING = ("uploaded", "processing")
 
 
 def project_dir(settings: Settings, project_id: str) -> Path:
@@ -56,11 +65,48 @@ async def recover(sm: async_sessionmaker[AsyncSession]) -> None:
             if p.status in ("uploaded", "processing"):
                 p.status = "failed"
                 s.add(JobEvent(project_id=p.id, step="orchestrator", status="failed", pct=100, message=RESTARTED))
-            stuck = {k: {**v, "state": "failed", "error": RENDER_RESTARTED}
+            stuck = {k: {**{a: b for a, b in v.items() if a != "pct"}, "state": "failed", "error": RENDER_RESTARTED}
                      for k, v in (p.renders or {}).items() if v.get("state") in ("queued", "rendering")}
             if stuck:
                 p.renders = {**(p.renders or {}), **stuck}
         await s.commit()
+
+
+def job_slots(settings: Settings) -> asyncio.Semaphore:
+    """At most settings.max_jobs pipeline runs + renders at once in this process; the rest wait."""
+    global _slots
+    if _slots is None:
+        _slots = asyncio.Semaphore(settings.max_jobs)
+    return _slots
+
+
+def is_busy(p: Project) -> bool:
+    """Analyzing, or a render queued/running: files are being written."""
+    return p.status in RUNNING or any(v.get("state") in ("queued", "rendering") for v in (p.renders or {}).values())
+
+
+async def delete_project(s: AsyncSession, settings: Settings, p: Project) -> None:
+    """Files and rows go. decision_log stays (training data: op kinds, confidences, keep/undo; no files, no
+    transcript) with a project_id that no longer points anywhere."""
+    await asyncio.to_thread(shutil.rmtree, project_dir(settings, p.id), True)
+    await s.delete(p)
+    await s.commit()
+
+
+async def cleanup_old(sm: async_sessionmaker[AsyncSession], settings: Settings) -> int:
+    """Retention: delete projects older than settings.retention_days, never one that is still working."""
+    if settings.retention_days <= 0:
+        return 0
+    cutoff = datetime.now(UTC) - timedelta(days=settings.retention_days)
+    n = 0
+    async with sm() as s:
+        for p in (await s.execute(select(Project).where(Project.created_at < cutoff))).scalars().all():
+            if not is_busy(p):
+                await delete_project(s, settings, p)
+                n += 1
+    if n:
+        log.info("retention: deleted %d projects older than %d days", n, settings.retention_days)
+    return n
 
 
 def seed_transcript(settings: Settings, source: Path) -> Path | None:
@@ -86,7 +132,15 @@ def load_faces(d: Path) -> list:
 
 
 async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: Settings) -> None:
-    # ponytail: runs in-process as a background task; move to Temporal/Hatchet when jobs must survive restarts
+    slots = job_slots(settings)
+    if slots.locked():
+        async with sm() as s:
+            await repo.add_event(s, project_id, "orchestrator", "working", 0, QUEUED)
+    async with slots:
+        await _run_pipeline(project_id, sm, settings)
+
+
+async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], settings: Settings) -> None:
     d = project_dir(settings, project_id)
     async with sm() as s:
         p = await repo.get_project(s, project_id)
@@ -124,6 +178,8 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
             ops: list[Op] = []
             audio_m: dict | None = None
             degraded: list[str] = []  # steps that failed: the draft is rule cuts only there, and the user is told
+            spend: dict[str, list[dict]] = {"cleanup": [], "enhance": []}  # Claude usage per step (#44)
+            scribe_s = 0.0
             if not meta["has_audio"]:
                 for step in ("speech", "sound", "tone"):
                     await emit(step, "skipped", 100, "Video has no sound")
@@ -133,6 +189,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                     await emit("speech", "working", 20, "Writing the transcript")
                     try:
                         t = await scribe.transcribe(d / "audio16k.wav", settings.elevenlabs_api_key, settings.scribe_model)
+                        scribe_s = dur  # billed per audio second
                         (d / "transcript.json").write_text(json.dumps(t, ensure_ascii=False))
                         words, events = t["words"], t.get("events", [])
                         await emit("speech", "done", 100, f"{len(words)} words · {t['language'] or '?'}")
@@ -140,7 +197,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                         log.exception("scribe failed")
                         await emit("speech", "failed", 100, f"Transcript failed: {type(e).__name__}")
                         degraded.append("transcript")
-                elif (seed := seed_transcript(settings, d / "source")) is not None:
+                elif (seed := await asyncio.to_thread(seed_transcript, settings, d / "source")) is not None:
                     # development without Scribe: a known video (scripts/make_seed.py) brings its own transcript
                     (d / "transcript.json").write_text(seed.read_text())
                     t = json.loads(seed.read_text())
@@ -151,7 +208,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
 
                 # 3 · pauses
                 await emit("tone", "working", 30, "Listening for pauses")
-                silences = await media.detect_silences(d / "audio16k.wav", dur, settings.silence_db, settings.min_pause_s)
+                silences = await media.detect_silences(d / "audio16k.wav", dur, settings.min_pause_s)
                 await emit("tone", "done", 100, f"{len(silences)} long pauses")
 
                 # 2b · sound: measure, then fix only what is wrong
@@ -166,7 +223,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
 
             # 5a · rule cuts
             await emit("cut", "working", 20, "Watching the picture for movement")
-            motion, brightness = await media.visual_signals(d / "proxy.mp4")
+            motion, picture = await media.visual_signals(d / "proxy.mp4")
             await emit("cut", "working", 35, "Finding your face for zooms and 9:16")
             try:
                 faces = await media.face_track(d / "proxy.mp4")
@@ -186,7 +243,8 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
             if words and settings.llm_backend:
                 await emit("cut", "working", 60, "AI cleanup: restarts, repeats, mistakes, forgotten points")
                 try:
-                    ans = await llm.ask_json(planner.cleanup_prompt(words, motion, cuts, dur), settings)
+                    ans = await llm.ask_json(planner.cleanup_prompt(words, motion, cuts, dur), settings,
+                                             usage=spend["cleanup"])
                     cuts = planner.apply_verdicts(ans, cuts)
                     ai = planner.cleanup_ops(ans, words, dur)
                     notes = planner.cleanup_notes(ans, words)
@@ -199,8 +257,9 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                     degraded.append("AI cleanup")
                 await emit("animation", "working", 40, "AI: picking moments to explain visually, writing the report")
                 try:
-                    ans = await llm.ask_json(planner.enhance_prompt(words, cuts, notes, dur), settings)
-                    anims = planner.enhance_ops(ans, words, dur)
+                    ans = await llm.ask_json(planner.enhance_prompt(words, cuts, notes, dur), settings,
+                                             usage=spend["enhance"])
+                    anims = planner.enhance_ops(ans, words, cuts, dur)
                     ai_report = planner.report(ans, words)
                     cuts += anims
                     await emit("animation", "done", 100, f"{len(anims)} animations suggested")
@@ -216,12 +275,16 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                               0.9, "auto", "captions", {}, {"words": len(words)}))
             await emit("music", "skipped", 100, "Not built yet")
 
+            calib = await calibration.load(s)  # confidences and modes from past keep/undo decisions (#39)
+            ops = [calibration.adjust(op, calib) for op in ops]
             for i, op in enumerate(ops, 1):
                 s.add(EditOp(project_id=project_id, op_id=f"op{i}", agent=op.agent, kind=op.kind,
                              start=round(op.start, 3), end=round(op.end, 3), params=op.params, why=op.why,
                              confidence=op.confidence, mode=op.mode, signals=op.signals))
             p.report = {**ai_report, "summary": summary, "notes": notes, "degraded": degraded,
-                        "quality": quality.quality_report(meta, audio_m, brightness)}
+                        "cost": cost_report(spend, scribe_s, settings),
+                        "quality": quality.quality_report(meta, audio_m, picture),
+                        "suggestions": quality.suggestions(audio_m, picture) + ai_report.get("suggestions", [])}
             await s.commit()
             s.expire(p, ["ops"])
             fresh = await repo.get_project(s, project_id)
@@ -229,8 +292,15 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
             p = fresh
 
             # 6 · Draft 1
-            await emit("draft", "working", 50, f"{len(ops)} edits · rendering Draft 1")
-            await render_project(s, p, settings, "draft")
+            await emit("draft", "working", 0, f"{len(ops)} edits · rendering Draft 1")
+            shown = [0]
+
+            async def draft_pct(pct: int) -> None:  # the progress screen follows the render, every 10 %
+                if pct // 10 > shown[0] and pct < 100:
+                    shown[0] = pct // 10
+                    await emit("draft", "working", pct, f"Rendering Draft 1 · {pct}%")
+
+            await render_project(s, p, settings, "draft", draft_pct)
             draft = (p.renders or {}).get("draft", {})
             if draft.get("state") == "failed":
                 raise RuntimeError("Draft 1 render failed")  # details were logged by render_project
@@ -245,17 +315,38 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
             await emit("orchestrator", "failed", 100, user_msg)
 
 
-async def render_project(s: AsyncSession, p: Project, settings: Settings, which: str) -> None:
+def cost_report(spend: dict[str, list[dict]], scribe_s: float, settings: Settings) -> dict:
+    """What this run cost: Claude tokens per step, Scribe audio seconds, USD estimate from config prices."""
+    steps: dict[str, dict] = {k: v[-1] for k, v in spend.items() if v}  # one Claude call per step
+    if scribe_s:
+        steps["speech"] = {"model": settings.scribe_model, "audio_s": round(scribe_s, 1),
+                           "usd": round(scribe_s / 3600 * settings.scribe_usd_per_hour, 4)}
+    return {"steps": steps, "usd": round(sum(x["usd"] for x in steps.values()), 4)}
+
+
+async def render_project(s: AsyncSession, p: Project, settings: Settings, which: str,
+                         on_pct: Callable[[int], Awaitable[None]] | None = None) -> None:
     """Render the current ops (with the user's decisions) to draft.mp4, export.mp4 or export_916.mp4.
-    State lives in p.renders."""
+    State lives in p.renders, with pct (0-100) committed whenever it grows by a whole percent."""
     src, out, max_h, crf, aspect = RENDERS[which]
     d = project_dir(settings, p.id)
     lock = _locks.setdefault(p.id, asyncio.Lock())
     async with lock:
         prev = (p.renders or {}).get(which, {})
         version = int(prev.get("version", 0)) + 1
-        p.renders = {**(p.renders or {}), which: {**prev, "state": "rendering"}}
+        p.renders = {**(p.renders or {}), which: {**prev, "state": "rendering", "pct": 0}}
         await s.commit()
+        last = 0
+
+        async def progress(x: float) -> None:
+            nonlocal last
+            if (pct := int(x * 100)) > last:
+                last = pct
+                p.renders = {**(p.renders or {}), which: {**(p.renders or {})[which], "pct": pct}}
+                await s.commit()
+                if on_pct:
+                    await on_pct(pct)
+
         try:
             assert p.meta is not None and p.duration is not None
             fps = frame_rate(p.meta)
@@ -266,11 +357,13 @@ async def render_project(s: AsyncSession, p: Project, settings: Settings, which:
                 audio = d / "missing"
             dur = await render.render(tl, load_words(d), d / src, audio if audio.is_file() else None, d / out,
                                       p.meta["width"], p.meta["height"], fps, settings.fonts_dir, max_h, crf,
-                                      load_faces(d), aspect)
+                                      load_faces(d), aspect, progress)
             state = {"state": "ready", "version": version, "duration": round(dur, 2), "file": out}
             if which == "draft":
                 report = dict(p.report or {})
-                report["length"] = {"raw": round(p.duration, 2), "draft": round(dur, 2), "saved": round(p.duration - dur, 2)}
+                report["length"] = {"raw": round(p.duration, 2), "draft": round(dur, 2), "saved": round(p.duration - dur, 2),
+                                    **quality.recommended_length(dur, p.duration, (report.get("format") or {}).get("main", ""),
+                                                                 report.get("chapters", []))}
                 p.report = report
         except Exception:  # keep the previous file and tell the user; details in the log
             log.exception("render %s failed for %s", which, p.id)
@@ -280,7 +373,7 @@ async def render_project(s: AsyncSession, p: Project, settings: Settings, which:
 
 
 async def rerender(project_id: str, sm: async_sessionmaker[AsyncSession], settings: Settings, which: str) -> None:
-    async with sm() as s:
+    async with job_slots(settings), sm() as s:  # renders[which].state stays "queued" while it waits
         p = await repo.get_project(s, project_id)
         if p is not None:
             await render_project(s, p, settings, which)

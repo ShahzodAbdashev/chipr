@@ -49,7 +49,7 @@ async def run():
     ops = planner.apply_verdicts(ans, rule_ops) + planner.cleanup_ops(ans, words, dur)
     notes = planner.cleanup_notes(ans, words)
     ans2 = await llm.ask_json(planner.enhance_prompt(words, ops, notes, dur), cfg)
-    return words, ops, notes, planner.enhance_ops(ans2, words, dur), planner.report(ans2, words)
+    return words, ops, notes, planner.enhance_ops(ans2, words, ops, dur), planner.report(ans2, words)
 
 
 async def test_cleanup_finds_planted_problems(run):
@@ -71,3 +71,5 @@ async def test_enhance_explains_visually_and_writes_report(run):
     assert any(o.kind in ("steps", "flow") and o.start <= words[steps[-1]]["end"] and o.end >= words[steps[0]]["start"]
                for o in anims), "no steps/flow card on the listed steps"
     assert report["topic"] and report["title"]
+    assert report["suggestions"], "no suggestions"
+    assert all(s["end"] >= s["at"] for s in report["suggestions"] if s["at"] is not None), "bad suggestion range"

@@ -12,6 +12,11 @@ Keep/Undo is saved, and `Update draft` renders the next draft with the decisions
 - `draft-decide` Keep / Undo per card; every decision appends a row to `decision_log`.
 - `draft-update` `Update draft` renders Draft N+1 that reflects the decisions.
 - `draft-keepall` `Keep all` (not covered yet).
+- `draft-group` 3+ sure cuts of one kind (e.g. `Long pause · 38 cuts · 46 s`) fold into one row with `Keep all` /
+  `Undo all`; its toggle (`.dr-group__toggle`, `aria-expanded`) shows the cards. Groups are not `article`s.
+- `draft-order` `To review first` (on by default): suggestions, then applied edits under 80% sure, then the rest.
+- `draft-seek` clicking a card (or its time) jumps the player to 2 s before the edit, in draft time.
+- `draft-keys` `J`/`K` next/previous card, `Y` keep, `U` undo (not while typing).
 
 ## How to get to it (user POV)
 
@@ -43,5 +48,7 @@ Preconditions:
 ## Gotchas
 
 - `article` filtered by `hasText: 'Applied'` re-resolves to the next card after Undo: pin by index.
+- Card buttons are named `Keep: <title>` / `Undo: <title>`: match with `/^Keep/`, `/^Undo/` (a title may contain "keep").
+- Open every group before matching cards to ops.
 - Keeping only an animation does not change duration; prove the render with an undone cut.
 - `Change`, the `Tell the AI what to change` chat and `Make Reels version` are not wired yet (issue #3).

@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Logo, Icon } from '../ui'
-import { mmss, projectPatch, startRender, waitRender, type Report } from '../api'
+import { getTimeline, mmss, projectPatch, span, startRender, waitRender, type Report } from '../api'
 import { useStore, type Edit, type Decision, type Project } from '../store'
+import { rows, seekTo, type Group } from '../review'
+import type { ApiTimeline } from '../timeline'
 import './Draft.css'
 
 const EXAMPLES = ['make the intro faster', 'remove that animation', 'add subtitles in English', 'use calmer music']
@@ -16,49 +18,96 @@ const STORE_VERSIONS: Project['version'][] = ['orig', 'd1', 'd2']
 const toSec = (mmss: string) => mmss.split(':').reduce((a, b) => a * 60 + Number(b), 0)
 const fmt = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
 
-function EditCard({ edit, decision, onDecide, onChange }: { edit: Edit; decision: Decision; onDecide: (v: 'keep' | 'undo') => void; onChange: () => void }) {
+const KEYS = new Set(['j', 'k', 'y', 'u'])
+// clicks on the card itself (not its buttons) jump the player there
+// (stopPropagation: a card inside a group is the one picked, not the group)
+const onCard = (jump?: () => void) => (ev: MouseEvent) => { ev.stopPropagation(); if (jump && !(ev.target as HTMLElement).closest('button')) jump() }
+
+function EditCard({ edit, decision, cur, onDecide, onChange, onFocus, jump }: {
+  edit: Edit; decision: Decision; cur: boolean; onDecide: (v: 'keep' | 'undo') => void; onChange?: () => void; onFocus: () => void; jump?: () => void
+}) {
   const state = decision ?? (edit.applied ? 'applied' : 'review')
   return (
-    <article className={`dr-card dr-card--${state}`}>
+    <article tabIndex={-1} data-nav={edit.id} className={`dr-card dr-card--${state}${cur ? ' is-cur' : ''}${jump ? ' is-seekable' : ''}`}
+      onFocus={(ev) => { ev.stopPropagation(); onFocus() }} onClick={onCard(jump)}>
       <div className="dr-card__head">
         <span className={`tag dr-tag dr-tag--${edit.kind}`}>{edit.kind}</span>
-        <span className="mono dr-card__at">{edit.at}</span>
+        {jump ? <button className="mono dr-card__at" aria-label={`Play from ${edit.at}`} onClick={jump}>{edit.at}</button>
+          : <span className="mono dr-card__at">{edit.at}</span>}
         <span className="dr-card__state">{decision === 'keep' ? 'Kept' : decision === 'undo' ? 'Undone' : edit.applied ? 'Applied' : 'To review'}</span>
       </div>
       <span className="dr-card__title">{edit.title}</span>
       <span className="dr-card__why"><span className="dr-card__whyLabel">Why · </span>{edit.why}</span>
       <div className="dr-card__actions">
-        <button className={'btn btn--ghost btn--sm dr-keep' + (decision === 'keep' ? ' is-on' : '')} onClick={() => onDecide('keep')}><Icon.Check width={14} height={14} strokeWidth={2.4} />Keep</button>
-        <button className={'btn btn--ghost btn--sm dr-undo' + (decision === 'undo' ? ' is-on' : '')} onClick={() => onDecide('undo')}><Icon.X width={14} height={14} strokeWidth={2.4} />Undo</button>
-        <button className="btn btn--ghost btn--sm" onClick={onChange}><Icon.Pencil width={14} height={14} />Change</button>
+        <button aria-pressed={decision === 'keep'} aria-label={`Keep: ${edit.title}`} className={'btn btn--ghost btn--sm dr-keep' + (decision === 'keep' ? ' is-on' : '')} onClick={() => onDecide('keep')}><Icon.Check width={14} height={14} strokeWidth={2.4} />Keep</button>
+        <button aria-pressed={decision === 'undo'} aria-label={`Undo: ${edit.title}`} className={'btn btn--ghost btn--sm dr-undo' + (decision === 'undo' ? ' is-on' : '')} onClick={() => onDecide('undo')}><Icon.X width={14} height={14} strokeWidth={2.4} />Undo</button>
+        {onChange && <button aria-label={`Change: ${edit.title}`} className="btn btn--ghost btn--sm" onClick={onChange}><Icon.Pencil width={14} height={14} />Change</button>}
       </div>
     </article>
   )
 }
 
+function GroupRow({ g, dec, open, cur, onToggle, onDecide, onFocus, jump, children }: {
+  g: Group; dec: Record<string, Decision>; open: boolean; cur: boolean; onToggle: () => void
+  onDecide: (v: 'keep' | 'undo') => void; onFocus: () => void; jump?: () => void; children: ReactNode
+}) {
+  const n = g.edits.length
+  const all = (d: Decision) => g.edits.every((e) => dec[e.id] === d)
+  const state = all('keep') ? 'keep' : all('undo') ? 'undo' : all(undefined) ? 'applied' : 'mixed'
+  const list = `dr-group-${g.key.replace(/\W+/g, '-')}`
+  return (
+    <section role="group" aria-label={`${g.key}: ${n} cuts`} tabIndex={-1} data-nav={'g:' + g.key}
+      className={`dr-card dr-group dr-card--${state}${cur ? ' is-cur' : ''}${jump ? ' is-seekable' : ''}`} onFocus={onFocus} onClick={onCard(jump)}>
+      <div className="dr-card__head">
+        <span className="tag dr-tag dr-tag--Cut">Cut</span>
+        <span className="mono dr-card__at">{n} places</span>
+        <span className="dr-card__state">{{ keep: 'Kept', undo: 'Undone', applied: 'Applied', mixed: 'Some changed' }[state]}</span>
+      </div>
+      <button className="dr-group__toggle" aria-expanded={open} aria-controls={list} onClick={onToggle}>
+        <span aria-hidden="true" className="dr-group__chev">{open ? '▾' : '▸'}</span>{g.key} · {n} cuts · {Math.round(g.seconds)} s
+      </button>
+      <div className="dr-card__actions">
+        <button aria-pressed={state === 'keep'} aria-label={`Keep all ${n}: ${g.key}`} className={'btn btn--ghost btn--sm dr-keep' + (state === 'keep' ? ' is-on' : '')} onClick={() => onDecide('keep')}><Icon.Check width={14} height={14} strokeWidth={2.4} />Keep all</button>
+        <button aria-pressed={state === 'undo'} aria-label={`Undo all ${n}: ${g.key}`} className={'btn btn--ghost btn--sm dr-undo' + (state === 'undo' ? ' is-on' : '')} onClick={() => onDecide('undo')}><Icon.X width={14} height={14} strokeWidth={2.4} />Undo all</button>
+      </div>
+      {open && <div id={list} className="dr-group__list">{children}</div>}
+    </section>
+  )
+}
+
 const NOTE: Record<string, string> = { forgot: 'Forgot to say', move: 'Better earlier', rerecord: 'Re-record' }
 
-function ReportPanel({ r }: { r?: Report }) {
+// A time in the report: click plays the original there (report times are in the original's time).
+function At({ t, end, onSeek }: { t: number; end?: number | null; onSeek: (t: number) => void }) {
+  return <button className="mono dr-at" title="Play the original here" onClick={() => onSeek(t)}>{span(t, end)}</button>
+}
+
+function ReportPanel({ r, onSeek }: { r?: Report; onSeek: (t: number) => void }) {
   if (!r) return <p className="dr-hint dr-report__empty">No report yet. It needs a transcript and the AI step.</p>
   const q = r.quality
+  const len = r.length
   return (
     <div className="dr-report">
       {!!r.degraded?.length && <p role="alert" className="error">Failed: {r.degraded.join(', ')}. This draft has only the basic cuts. Upload again later for the full edit.</p>}
       {q && <section><span className="dr-label">Quality · {q.overall}/100</span>
         {q.audio && <p className="dr-hint">Sound {q.audio.score}/100 · {q.audio.issues.join(', ') || 'clean'}</p>}
         <p className="dr-hint">Picture {q.video.score}/100 · {q.video.issues.join(', ') || 'fine'}</p></section>}
-      {r.length && <section><span className="dr-label">Length</span>
-        <p className="dr-hint">{mmss(r.length.raw)} → {mmss(r.length.draft)} · {Math.round(r.length.saved)} s shorter</p></section>}
+      {len && <section><span className="dr-label">Length</span>
+        <p className="dr-hint">{mmss(len.raw)} → {mmss(len.draft)} · {Math.round(len.saved)} s shorter</p>
+        {len.recommended != null && <p className="dr-hint">Recommended {mmss(len.recommended)} · {len.why}</p>}
+        {len.parts?.map((x, i) => <p key={x.start} className="dr-hint">Part {i + 1} <At t={x.start} end={x.end} onSeek={onSeek} /> {x.title}</p>)}</section>}
       {r.topic && <section><span className="dr-label">Topic</span><p>{r.topic}</p>
         {r.title && <p className="dr-hint">Title · {r.title}</p>}{r.description && <p className="dr-hint">{r.description}</p>}</section>}
       {!!r.chapters?.length && <section><span className="dr-label">Chapters</span>
-        {r.chapters.map((c) => <p key={c.at} className="dr-hint"><span className="mono">{mmss(c.at)}</span> {c.title}</p>)}</section>}
+        {r.chapters.map((c) => <p key={c.at} className="dr-hint"><At t={c.at} onSeek={onSeek} /> {c.title}</p>)}</section>}
       {r.format?.main && <section><span className="dr-label">Format · {r.format.main}</span><p className="dr-hint">{r.format.why}</p>
-        {r.format.clips.map((c) => <p key={c.start} className="dr-hint"><span className="mono">{mmss(c.start)}–{mmss(c.end)}</span> {c.why}</p>)}</section>}
+        {r.format.clips.map((c) => <p key={c.start} className="dr-hint"><At t={c.start} end={c.end} onSeek={onSeek} /> {c.why}</p>)}</section>}
       {!!r.notes?.length && <section><span className="dr-label">Things you may have missed</span>
-        {r.notes.map((n, i) => <p key={i} className="dr-hint"><span className="mono">{mmss(n.t)}</span> {NOTE[n.type] ?? 'Note'} · {n.text}</p>)}</section>}
+        {r.notes.map((n, i) => <p key={i} className="dr-hint"><At t={n.t} onSeek={onSeek} /> {NOTE[n.type] ?? 'Note'} · {n.text}</p>)}</section>}
       {!!r.suggestions?.length && <section><span className="dr-label">Suggestions</span>
-        {r.suggestions.map((x, i) => <p key={i} className="dr-hint">{x.at != null && <span className="mono">{mmss(x.at)} </span>}{x.text}</p>)}</section>}
+        {r.suggestions.map((x, i) => <p key={i} className="dr-hint">{x.at != null && <><At t={x.at} end={x.end} onSeek={onSeek} /> </>}{x.text}</p>)}</section>}
+      {r.cost && <section><span className="dr-label">AI cost · ${r.cost.usd.toFixed(2)}</span>
+        <p className="dr-hint">{Object.entries(r.cost.steps).map(([k, v]) => `${k} ${v.audio_s != null ? `${Math.round(v.audio_s)} s audio` : `${(v.input_tokens ?? 0) + (v.output_tokens ?? 0)} tokens`} $${v.usd.toFixed(3)}`).join(' · ') || 'No paid AI calls'}</p></section>}
     </div>
   )
 }
@@ -77,16 +126,33 @@ export default function Draft() {
   const [tab, setTab] = useState<'edits' | 'report'>('edits')
   const [dirty, setDirty] = useState(false)
   const [rendering, setRendering] = useState(false)
+  const [renderPct, setRenderPct] = useState(0)
+  const [pending, setPending] = useState<{ t: number } | null>(null)
   const [renderError, setRenderError] = useState('')
+  const [reviewFirst, setReviewFirst] = useState(true)
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const [cur, setCur] = useState('')
+  const [said, setSaid] = useState('') // aria-live: last saved decision
+  const [tl, setTl] = useState<ApiTimeline>()
+  const vid = useRef<HTMLVideoElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const live = !!project.projectId
+
+  // source -> draft time for jumping to an edit; once per rendered draft
+  // ponytail: built from the decisions at fetch time, so jumps drift a little after unrendered keep/undo
+  useEffect(() => {
+    if (!project.projectId) return
+    getTimeline(project.projectId).then(setTl, () => setTl(undefined))
+  }, [project.projectId, project.draft?.version])
 
   const rerender = async () => {
     if (!project.projectId || rendering) return
     setRendering(true)
+    setRenderPct(0)
     setRenderError('')
     try {
       await startRender(project.projectId, 'draft')
-      const p = await waitRender(project.projectId, 'draft')
+      const p = await waitRender(project.projectId, 'draft', setRenderPct)
       setProject(projectPatch(p))
       if (p.renders?.draft?.state === 'failed') setRenderError(p.renders.draft.error ?? 'Render failed')
       else setDirty(false)
@@ -98,6 +164,16 @@ export default function Draft() {
   }
 
   const after = view === 'after'
+  // report times are in the original's time: show the original and jump there (once it has loaded)
+  const seek = (t: number) => { setView('before'); setPending({ t }) }
+  const applySeek = () => {
+    const v = vid.current
+    if (!v || !pending || v.readyState < 1) return
+    v.currentTime = pending.t
+    v.scrollIntoView?.({ block: 'nearest' })
+    setPending(null)
+  }
+  useEffect(applySeek, [pending])
   const total = toSec(after ? project.draftDuration : project.rawDuration)
   const cap = toSec(project.draftDuration)
 
@@ -118,22 +194,69 @@ export default function Draft() {
   const kept = EDITS.filter((e) => dec[e.id] === 'keep').length
   const undone = EDITS.filter((e) => dec[e.id] === 'undo').length
   const left = EDITS.filter((e) => !dec[e.id] && !e.applied).length
+  // the 2-per-minute limit (planner.cap_for): only worth a banner when the AI reached it
+  const anims = EDITS.filter((e) => e.kind === 'Animation').length
+  const animCap = Math.max(2, Math.ceil(toSec(project.rawDuration) / 30))
 
-  const saveAll = (ids: string[], d: Decision) => {
+  // the draft was rendered with other decisions (e.g. saved, then reloaded before Update draft)
+  const stale = dirty || (!!tl && project.draft?.duration != null && Math.abs(project.draft.duration - tl.duration) > 0.1)
+
+  const saveAll = (ids: string[], d: Decision, what = `${ids.length} edits`) => {
     setSaveError('')
-    if (live) setDirty(true)
-    save(ids, d).catch((e: Error) => setSaveError(e.message))
+    setSaid('')
+    save(ids, d).then(() => {
+      if (live) setDirty(true)
+      setSaid(`Saved · ${d === 'keep' ? 'kept' : d === 'undo' ? 'undone' : 'back to the AI choice'} · ${what}`)
+    }, (e: Error) => setSaveError(e.message))
   }
-  const decide = (id: string, v: 'keep' | 'undo') => saveAll([id], dec[id] === v ? undefined : v)
+  const decide = (id: string, v: 'keep' | 'undo') => saveAll([id], dec[id] === v ? undefined : v, EDITS.find((e) => e.id === id)?.title)
+  const decideGroup = (g: Group, v: 'keep' | 'undo') => saveAll(g.edits.map((e) => e.id), g.edits.every((e) => dec[e.id] === v) ? undefined : v, `${g.edits.length} × ${g.key}`)
   const keepAll = () => saveAll(EDITS.map((e) => e.id), 'keep')
+
+  // review list: rows, and the flat order J/K walk through (open groups: the group, then its cards)
+  const list = rows(EDITS, reviewFirst)
+  const nav = list.flatMap((r) => ('key' in r ? ['g:' + r.key, ...(open.has(r.key) ? r.edits.map((e) => e.id) : [])] : [r.edit.id]))
+  const jumpTo = (e: Edit) => {
+    const t = seekTo(e, tl, after)
+    return t == null || !project.previewUrl ? undefined : () => { if (vid.current) vid.current.currentTime = t }
+  }
+  const toggleGroup = (k: string) => setOpen((s) => { const n = new Set(s); if (!n.delete(k)) n.add(k); return n })
+
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      const t = ev.target as HTMLElement
+      if (tab !== 'edits' || ev.ctrlKey || ev.metaKey || ev.altKey || !KEYS.has(ev.key.toLowerCase())) return
+      if (t.closest('input, textarea, select, [contenteditable=true]')) return
+      ev.preventDefault()
+      const key = ev.key.toLowerCase()
+      if (key === 'j' || key === 'k') {
+        const i = nav.indexOf(cur)
+        const next = nav[i < 0 ? 0 : Math.min(nav.length - 1, Math.max(0, i + (key === 'j' ? 1 : -1)))]
+        const el = next && listRef.current?.querySelector<HTMLElement>(`[data-nav="${CSS.escape(next)}"]`)
+        if (!el) return
+        el.focus() // onFocus sets cur
+        el.scrollIntoView({ block: 'nearest' })
+        const e = next.startsWith('g:') ? (list.find((r) => 'key' in r && 'g:' + r.key === next) as Group).edits[0] : EDITS.find((x) => x.id === next)!
+        jumpTo(e)?.()
+        return
+      }
+      const v = key === 'y' ? 'keep' : 'undo'
+      const g = cur.startsWith('g:') ? list.find((r): r is Group => 'key' in r && 'g:' + r.key === cur) : undefined
+      if (g) decideGroup(g, v)
+      else if (EDITS.some((e) => e.id === cur)) decide(cur, v)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
   const pickVersion = (id: string) => {
     setSelected(id)
     if (live) setView(id === 'orig' ? 'before' : 'after')
     if ((STORE_VERSIONS as string[]).includes(id)) setProject({ version: id as Project['version'] })
   }
+  // demo only: chat re-edit is not built (#3), so a real project never fakes a new draft (#12)
   const send = () => {
     const t = text.trim()
-    if (!t || sending) return
+    if (live || !t || sending) return
     const id = `d${versions.length}`
     setVersions((v) => [...v, { id, name: `Draft ${v.length}`, meta: `After "${t}"` }])
     setSelected(id)
@@ -155,7 +278,7 @@ export default function Draft() {
         </div>
         <div className="dr-header__right">
           <Link to="/editor" className="dr-pro"><span className="dr-pro__track" aria-hidden="true"><span className="dr-pro__knob" /></span>Pro mode · timeline</Link>
-          <button className="btn btn--accent"><Icon.Phone width={14} height={16} />Make Reels version</button>
+          <Link to={`/export?${project.projectId ? `p=${project.projectId}&` : ''}target=reels`} className="btn btn--accent"><Icon.Phone width={14} height={16} />Make Reels version</Link>
           <Link to="/export" className="btn btn--primary">Export</Link>
         </div>
       </header>
@@ -164,8 +287,8 @@ export default function Draft() {
         <section className="dr-left">
           <div className={`dr-frame dr-frame--${view}`}>
             {project.previewUrl ? (
-              <video key={after ? project.previewUrl : project.originalUrl} className="dr-frame__video"
-                src={after ? project.previewUrl : project.originalUrl} controls preload="metadata" />
+              <video ref={vid} key={after ? project.previewUrl : project.originalUrl} className="dr-frame__video"
+                src={after ? project.previewUrl : project.originalUrl} controls preload="metadata" onLoadedMetadata={applySeek} />
             ) : after ? (
               <>
                 <div className="dr-frame__pop"><span>REST API</span></div>
@@ -175,8 +298,8 @@ export default function Draft() {
               <div className="dr-frame__orig"><span>Original · no edits · {project.rawDuration}</span></div>
             )}
             <div role="group" aria-label="Compare" className="dr-seg">
-              <button className={view === 'before' ? 'is-on' : ''} onClick={() => setView('before')}>Before</button>
-              <button className={after ? 'is-on' : ''} onClick={() => setView('after')}>After</button>
+              <button aria-pressed={!after} className={view === 'before' ? 'is-on' : ''} onClick={() => setView('before')}>Before</button>
+              <button aria-pressed={after} className={after ? 'is-on' : ''} onClick={() => setView('after')}>After</button>
             </div>
             {!project.previewUrl && <div className="dr-frame__controls">
               <button aria-label={playing ? 'Pause' : 'Play'} className="dr-play" onClick={() => setPlaying((p) => !p)}>{playing ? <Icon.Pause /> : <Icon.Play />}</button>
@@ -186,21 +309,21 @@ export default function Draft() {
 
           <div className="card dr-talk">
             <label htmlFor="talk" className="dr-label">Tell the AI what to change</label>
+            {live && <span className="dr-hint">Chat editing is not built yet. Use Keep / Undo on each edit, then Update draft.</span>}
             <div className="dr-talk__row">
-              <input ref={inputRef} id="talk" className="input dr-talk__input" placeholder="make the intro faster…" value={text}
+              <input ref={inputRef} id="talk" className="input dr-talk__input" placeholder="make the intro faster…" value={text} disabled={live}
                 onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} />
-              <button aria-label="Voice input" className="btn btn--lg btn--icon dr-mic"><Icon.Mic width={18} height={18} /></button>
-              <button className="btn btn--primary btn--lg dr-send" onClick={send} disabled={sending}>{sending ? 'AI is applying…' : 'Send'}</button>
+              <button className="btn btn--primary btn--lg dr-send" onClick={send} disabled={live || sending}>{sending ? 'AI is applying…' : 'Send'}</button>
             </div>
-            <div className="dr-chips">
+            {!live && <div className="dr-chips">
               {EXAMPLES.map((e) => <button key={e} className="dr-chip" onClick={() => { setText(e); inputRef.current?.focus() }}>{e}</button>)}
-            </div>
+            </div>}
           </div>
 
           <div className="dr-versions">
             <div className="dr-versions__head">
               <span className="dr-label">Versions</span>
-              <span className="dr-hint">Saved after every AI pass · go back any time</span>
+              <span className="dr-hint">{live ? 'Your upload, never changed, and the latest draft' : 'Saved after every AI pass · go back any time'}</span>
             </div>
             <div className="dr-versions__row">
               {(live ? [INITIAL_VERSIONS[0], { id: 'd1', name: `Draft ${project.draft?.version ?? 1}`, meta: `${project.draftDuration} · with your decisions` }] : versions).map((v) => (
@@ -221,27 +344,40 @@ export default function Draft() {
             </div>
             <span className="dr-hint">{kept} kept · {undone} undone · {left} to review</span>
             {saveError && <span className="dr-hint error" role="alert">{saveError}</span>}
+            <span className="dr-sr" role="status">{said}</span>
             {live && <div className="dr-aside__row">
-              <span className="dr-hint">{rendering ? 'Rendering the new draft…' : renderError ? `Render failed · ${renderError}` : dirty ? 'Your changes are not in the video yet' : `Draft ${project.draft?.version ?? 1} · ${project.draftDuration}`}</span>
-              <button className="btn btn--sm btn--primary" disabled={!dirty || rendering} onClick={rerender}>{rendering ? 'Rendering…' : 'Update draft'}</button>
+              <span className="dr-hint" role={renderError ? 'alert' : 'status'}>{rendering ? `Rendering the new draft… ${renderPct}%` : renderError ? `Render failed · ${renderError}` : stale ? 'Your changes are not in the video yet' : `Draft ${project.draft?.version ?? 1} · ${project.draftDuration}`}</span>
+              <button className="btn btn--sm btn--primary" disabled={!stale || rendering} onClick={rerender}>{rendering ? `Rendering… ${renderPct}%` : 'Update draft'}</button>
             </div>}
-            {live && <div role="tablist" className="dr-seg dr-tabs">
-              <button role="tab" aria-selected={tab === 'edits'} className={tab === 'edits' ? 'is-on' : ''} onClick={() => setTab('edits')}>Edits</button>
-              <button role="tab" aria-selected={tab === 'report'} className={tab === 'report' ? 'is-on' : ''} onClick={() => setTab('report')}>Report</button>
+            {live && <div role="tablist" aria-label="Edits or report" className="dr-seg dr-tabs">
+              <button role="tab" id="dr-tab-edits" aria-controls="dr-panel" aria-selected={tab === 'edits'} className={tab === 'edits' ? 'is-on' : ''} onClick={() => setTab('edits')}>Edits</button>
+              <button role="tab" id="dr-tab-report" aria-controls="dr-panel" aria-selected={tab === 'report'} className={tab === 'report' ? 'is-on' : ''} onClick={() => setTab('report')}>Report</button>
             </div>}
           </div>
-          {tab === 'report' ? <ReportPanel r={project.report} /> : <>
-          <div className="dr-banner">
+          <div id="dr-panel" className="dr-panel" role={live ? 'tabpanel' : undefined} aria-labelledby={live ? `dr-tab-${tab}` : undefined}>
+          {tab === 'report' ? <ReportPanel r={project.report} onSeek={seek} /> : <>
+          {anims >= animCap && <div className="dr-banner">
             <Icon.Info width={18} height={18} className="dr-banner__icon" />
             <div className="dr-banner__body">
-              <span>Kept to 2 animations per minute · too many makes a video look amateur</span>
-              <button className="dr-banner__link">Allow more</button>
+              <span>Kept to {animCap} animations · 2 per minute, too many makes a video look amateur</span>
             </div>
+          </div>}
+          <div className="dr-aside__tools">
+            <label className="dr-check"><input type="checkbox" checked={reviewFirst} onChange={(e) => setReviewFirst(e.target.checked)} />To review first</label>
+            <span className="dr-keys" aria-hidden="true"><kbd>J</kbd>/<kbd>K</kbd> next/prev · <kbd>Y</kbd> keep · <kbd>U</kbd> undo</span>
           </div>
-          <div className="dr-aside__list">
-            {EDITS.map((e) => <EditCard key={e.id} edit={e} decision={dec[e.id]} onDecide={(v) => decide(e.id, v)} onChange={() => change(e.title)} />)}
+          <div ref={listRef} className="dr-aside__list" aria-label="Edits · keys: J next, K previous, Y keep, U undo" role="region">
+            {list.map((r) => {
+              const card = (e: Edit) => <EditCard key={e.id} edit={e} decision={dec[e.id]} cur={cur === e.id} onDecide={(v) => decide(e.id, v)}
+                onChange={live ? undefined : () => change(e.title)} onFocus={() => setCur(e.id)} jump={jumpTo(e)} />
+              if (!('key' in r)) return card(r.edit)
+              const k = 'g:' + r.key
+              return <GroupRow key={k} g={r} dec={dec} open={open.has(r.key)} cur={cur === k} onToggle={() => toggleGroup(r.key)}
+                onDecide={(v) => decideGroup(r, v)} onFocus={() => setCur(k)} jump={jumpTo(r.edits[0])}>{r.edits.map(card)}</GroupRow>
+            })}
           </div>
           </>}
+          </div>
         </aside>
       </main>
     </div>

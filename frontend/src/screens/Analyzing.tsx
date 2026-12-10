@@ -5,7 +5,7 @@ import { API, getProject, projectPatch, retryProject, type StepEvent } from '../
 import { Icon, Logo } from '../ui'
 import './Analyzing.css'
 
-type Status = 'waiting' | 'working' | 'done'
+type Status = 'waiting' | 'working' | 'done' | 'skipped' | 'failed'
 type IconFn = typeof Icon.Cpu
 
 interface Agent {
@@ -16,16 +16,17 @@ interface Agent {
   end: number
   done: string
   working: (p: number) => string
+  liveDesc?: string // what the real pipeline step does, when the demo copy says more
 }
 
 // Timeline (seconds). Sound/Speech/Tone first; Cut+Animation after Tone; Music after Tone+Cut.
 const AGENTS: Agent[] = [
   { name: 'Sound agent', desc: 'Removing noise, leveling volume', icon: Icon.Volume, start: 0, end: 3.5, done: 'Done · voice is clean', working: (p) => `Working · ${Math.round(p * 100)}% leveled` },
   { name: 'Speech agent', desc: 'Writing transcript and captions', icon: Icon.Mic, start: 0, end: 4.5, done: 'Done · 2,140 words · Uzbek + English', working: (p) => `Working · ${Math.round(p * 2140).toLocaleString('en-US')} words` },
-  { name: 'Tone agent', desc: 'Reading energy of your talk', icon: Icon.Activity, start: 0, end: 3, done: 'Done · energetic, tired, strong', working: (p) => (p < 0.5 ? 'Working · energetic so far' : 'Working · getting tired at 01:20') },
+  { name: 'Tone agent', desc: 'Reading energy of your talk', icon: Icon.Activity, liveDesc: 'Finding long pauses', start: 0, end: 3, done: 'Done · energetic, tired, strong', working: (p) => (p < 0.5 ? 'Working · energetic so far' : 'Working · getting tired at 01:20') },
   { name: 'Cut agent', desc: 'Finding filler words and pauses', icon: Icon.Scissors, start: 3, end: 7.5, done: 'Done · 14 cuts · 38 s shorter', working: (p) => `Working · ${Math.round(p * 14)} found so far` },
   { name: 'Animation agent', desc: 'Picking moments · max 2 per minute', icon: Icon.Star, start: 3, end: 8, done: 'Done · 2 moments', working: (p) => (p < 0.5 ? 'Working · pop title at 00:04' : 'Working · stickman at 01:23') },
-  { name: 'Music agent', desc: 'Matching music to your mood', icon: Icon.Music, start: 7.5, end: 10.5, done: 'Done · calm tech loop', working: () => 'Working · trying calm tech loop' },
+  { name: 'Music agent', desc: 'Matching music to your mood', icon: Icon.Music, liveDesc: 'Background music · not built yet', start: 7.5, end: 10.5, done: 'Done · calm tech loop', working: () => 'Working · trying calm tech loop' },
 ]
 const BUILD_START = 10.5
 const TOTAL = 12
@@ -38,7 +39,7 @@ const LOG: [number, string, string][] = [
   [4.5, 'Cut agent', 'heard "umm" 9 times in the first minute'],
   [6, 'Animation agent', 'heard “uyqusizlik” at 01:23 · adding a tired stickman'],
   [8, 'Music agent', 'calm tech loop · quieter when you talk'],
-  [BUILD_START, 'Draft builder', 'merging every result into version 1 and a Reels copy'],
+  [BUILD_START, 'Draft builder', 'merging every result into version 1'],
   [TOTAL, 'Draft builder', 'version 1 is ready · opening it'],
 ]
 
@@ -128,11 +129,14 @@ export default function Analyzing() {
     return () => clearInterval(id)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const liveState = (k: string): Status => { const e = live.steps[k]; return !e ? 'waiting' : e.status === 'working' ? 'working' : 'done' }
+  // exactly what the backend said: skipped stays grey, failed stays red (#24)
+  const liveState = (k: string): Status => live.steps[k]?.status ?? 'waiting'
   const states = isLive ? KEYS.map(liveState) : AGENTS.map((a) => statusAt(t, a.start, a.end))
   const count = (s: Status) => states.filter((x) => x === s).length
   const builder = isLive ? liveState('draft') : statusAt(t, BUILD_START, TOTAL)
   const allDone = builder === 'done'
+  const orch = live.steps.orchestrator
+  const finished = count('done') + count('skipped') + count('failed')
   const failed = live.steps.orchestrator?.status === 'failed'
   if (isLive && failed) return (
     <div className="an">
@@ -171,13 +175,15 @@ export default function Analyzing() {
         <div className="an-top">
           <div className="an-title">
             <span className="eyebrow">Step 2 of 4 · agents at work</span>
-            <h1>6 AI agents are working on your video</h1>
+            <h1>{isLive ? '6 steps are working on your video' : '6 AI agents are working on your video'}</h1>
             <p>Each one does one job · watch who is doing what, and what they found</p>
           </div>
           <div className="an-legend">
             <span><i aria-hidden="true" />Done</span>
             <span><i aria-hidden="true" className="an-legend--working" />Working</span>
             <span><i aria-hidden="true" className="an-legend--waiting" />Waiting</span>
+            {isLive && <span><i aria-hidden="true" className="an-legend--skipped" />Skipped</span>}
+            {isLive && <span><i aria-hidden="true" className="an-legend--failed" />Failed</span>}
           </div>
         </div>
 
@@ -185,9 +191,9 @@ export default function Analyzing() {
           <div className="an-canvas">
             <svg className="an-defs" aria-hidden="true">
               <defs>
-                {(['accent', 'working', 'done', 'waiting'] as const).map((s) => (
+                {(['accent', 'working', 'done', 'waiting', 'skipped', 'failed'] as const).map((s) => (
                   <marker key={s} id={`an-head-${s}`} orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible">
-                    <path d="M0 0 L4 2 L0 4 Z" fill={s === 'done' ? '#22C55E' : s === 'waiting' ? '#5c5c5c' : '#3F9CFB'} />
+                    <path d="M0 0 L4 2 L0 4 Z" fill={s === 'done' ? '#22C55E' : s === 'failed' ? '#EF4444' : s === 'waiting' || s === 'skipped' ? '#5c5c5c' : '#3F9CFB'} />
                   </marker>
                 ))}
               </defs>
@@ -204,12 +210,13 @@ export default function Analyzing() {
             <Arrow x={1032} y={376} len={47} state={builder} head label="From all agents into the Draft builder, when every agent is done" />
 
             <div className="an-node an-node--video" style={{ left: 0, top: 300, width: 200, height: 160 }}>
-              <span><b>Your video</b><br />{project.fileName}<br /><span className="an-node__desc">{project.rawDuration} · 1080p</span></span>
+              <span><b>Your video</b><br />{project.fileName}<br /><span className="an-node__desc">{!isLive ? `${project.rawDuration} · 1080p` : orch?.status === 'done' ? orch.message : 'Reading…'}</span></span>
             </div>
             <div className="an-node an-node--big an-node--orch" style={{ left: 296, top: 300, width: 232, height: 160 }}>
               <Icon.Cpu className="an-node__icon" width={22} height={22} />
-              <span><b className="an-node__name">Orchestrator</b><br />Claude plans the edit and splits it into 6 jobs<br />
-                <span className="an-node__status">{count('done')} done · {count('working')} working · {count('waiting')} waiting</span></span>
+              <span><b className="an-node__name">Orchestrator</b><br />{isLive ? 'Reads your video, then runs 6 steps' : 'Claude plans the edit and splits it into 6 jobs'}<br />
+                <span className="an-node__status">{count('done')} done · {count('working')} working · {count('waiting')} waiting
+                  {count('skipped') > 0 && ` · ${count('skipped')} skipped`}{count('failed') > 0 && ` · ${count('failed')} failed`}</span></span>
             </div>
 
             {AGENTS.map((a, i) => {
@@ -221,7 +228,7 @@ export default function Analyzing() {
                 <div key={a.name}>
                   <div className={`an-node an-node--${s}`} style={{ left: 624, top, width: 360, height: 84 }}>
                     <a.icon className="an-node__icon" width={22} height={22} />
-                    <span><b className="an-node__name">{a.name}</b><br /><span className="an-node__desc">{a.desc}</span><br />
+                    <span><b className="an-node__name">{a.name}</b><br /><span className="an-node__desc">{isLive ? a.liveDesc ?? a.desc : a.desc}</span><br />
                       <span className="an-node__status">{isLive ? (ev?.message || 'Waiting') : s === 'done' ? a.done : s === 'working' ? a.working(p) : 'Waiting for tone' + (a.name === 'Music agent' ? ' + cuts' : '')}</span></span>
                   </div>
                   {s === 'working' && (
@@ -236,8 +243,8 @@ export default function Analyzing() {
 
             <div className={`an-node an-node--big an-node--builder an-node--${builder}`} style={{ left: 1080, top: 300, width: 232, height: 160 }}>
               <Icon.Layers className="an-node__icon" width={22} height={22} />
-              <span><b className="an-node__name">Draft builder</b><br /><span className="an-node__desc">Merges every result into version 1 and a Reels copy</span><br />
-                <span className="an-node__status">{builder === 'done' ? 'Done · version 1 ready' : builder === 'working' ? 'Building…' : `Waiting for ${6 - count('done')} agents`}</span></span>
+              <span><b className="an-node__name">Draft builder</b><br /><span className="an-node__desc">Merges every result into version 1</span><br />
+                <span className="an-node__status">{builder === 'done' ? 'Done · version 1 ready' : builder === 'working' ? 'Building…' : `Waiting for ${6 - finished} ${isLive ? 'steps' : 'agents'}`}</span></span>
             </div>
 
             <div className="an-label" style={{ left: 208, top: 352, width: 80 }}>uploaded</div>

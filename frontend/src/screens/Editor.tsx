@@ -57,6 +57,7 @@ function LiveEditor({ id }: { id: string }) {
   const [sel, setSel] = useState('')
   const [dirty, setDirty] = useState(false)
   const [rendering, setRendering] = useState(false)
+  const [renderPct, setRenderPct] = useState(0)
   const [renderError, setRenderError] = useState('')
   const vid = useRef<HTMLVideoElement>(null)
 
@@ -96,15 +97,15 @@ function LiveEditor({ id }: { id: string }) {
   const toggle = () => { const v = vid.current; if (v) v.paused ? void v.play() : v.pause() }
   const decide = (opId: string, v: 'keep' | 'undo') => {
     setSaveError('')
-    setDirty(true)
-    save([opId], dec[opId] === v ? undefined : v).catch((e: Error) => setSaveError(e.message))
+    save([opId], dec[opId] === v ? undefined : v).then(() => setDirty(true), (e: Error) => setSaveError(e.message))
   }
   const rerender = async () => {
     setRendering(true)
+    setRenderPct(0)
     setRenderError('')
     try {
       await startRender(id, 'draft')
-      const p = await waitRender(id, 'draft')
+      const p = await waitRender(id, 'draft', setRenderPct)
       setProject(projectPatch(p))
       if (p.renders?.draft?.state === 'failed') throw new Error(p.renders.draft.error ?? 'Render failed')
       await load()
@@ -236,8 +237,8 @@ function LiveEditor({ id }: { id: string }) {
                   {selOp.mode === 'auto' ? 'Applied automatically' : 'Suggested, keep it to apply'} · {Math.round(selOp.confidence * 100)}% sure · source {mmss(selOp.start)}–{mmss(selOp.end)}
                 </span>
                 <div className="ed-chips">
-                  <button className={'btn btn--sm' + (selOp.decision === 'keep' ? ' btn--primary' : '')} onClick={() => decide(selOp.op_id, 'keep')}><Icon.Check width={14} height={14} strokeWidth={2.4} />Keep</button>
-                  <button className={'btn btn--sm' + (selOp.decision === 'undo' ? ' btn--primary' : '')} onClick={() => decide(selOp.op_id, 'undo')}><Icon.X width={14} height={14} strokeWidth={2.4} />Undo</button>
+                  <button aria-pressed={selOp.decision === 'keep'} className={'btn btn--sm' + (selOp.decision === 'keep' ? ' btn--primary' : '')} onClick={() => decide(selOp.op_id, 'keep')}><Icon.Check width={14} height={14} strokeWidth={2.4} />Keep</button>
+                  <button aria-pressed={selOp.decision === 'undo'} className={'btn btn--sm' + (selOp.decision === 'undo' ? ' btn--primary' : '')} onClick={() => decide(selOp.op_id, 'undo')}><Icon.X width={14} height={14} strokeWidth={2.4} />Undo</button>
                 </div>
               </div>}
             </div>
@@ -249,8 +250,8 @@ function LiveEditor({ id }: { id: string }) {
         <div className="ed-timeline__bar">
           <span className="ed-subtle ed-12">Click a clip to select it and jump there · faded clips are not in the video</span>
           <div className="ed-tools">
-            <span className="ed-subtle ed-12">{saveError ? <span className="error" role="alert">{saveError}</span> : rendering ? 'Rendering the new draft…' : renderError ? `Render failed · ${renderError}` : stale ? 'Your changes are not in the video yet' : `Draft ${project.draft?.version ?? 1} · ${mmss(tl.duration)}`}</span>
-            <button className="btn btn--sm btn--primary" disabled={!stale || rendering} onClick={rerender}>{rendering ? 'Rendering…' : 'Update draft'}</button>
+            <span className="ed-subtle ed-12">{saveError ? <span className="error" role="alert">{saveError}</span> : rendering ? `Rendering the new draft… ${renderPct}%` : renderError ? `Render failed · ${renderError}` : stale ? 'Your changes are not in the video yet' : `Draft ${project.draft?.version ?? 1} · ${mmss(tl.duration)}`}</span>
+            <button className="btn btn--sm btn--primary" disabled={!stale || rendering} onClick={rerender}>{rendering ? `Rendering… ${renderPct}%` : 'Update draft'}</button>
           </div>
         </div>
         <div className="ed-timeline__scroll">

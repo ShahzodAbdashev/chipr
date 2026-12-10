@@ -187,9 +187,9 @@ async function feature() {
     return `${n} suggestions to review`
   })
   await check(K, 'draft-review: Before / After switch the video', null, async () => {
-    await page.getByRole('button', { name: 'Before' }).click()
+    await page.getByRole('button', { name: 'Before', exact: true }).click()
     await expect(video).toHaveAttribute('src', /proxy\.mp4$/)
-    await page.getByRole('button', { name: 'After' }).click()
+    await page.getByRole('button', { name: 'After', exact: true }).click()
     await expect(video).toHaveAttribute('src', /draft\.mp4/)
   })
   await check(K, 'draft-review: undo a cut + keep a suggestion -> decision_log', null, async () => {
@@ -200,11 +200,11 @@ async function feature() {
     const sug = texts.findIndex((t) => t.includes('To review'))
     if (cut < 0) throw new Error('no applied cut to undo')
     const card = page.locator('article').nth(cut)
-    await card.getByRole('button', { name: 'Undo' }).click()
+    await card.getByRole('button', { name: /^Undo/ }).click()
     await expect(card).toContainText('Undone')
     undone = texts[cut].split('\n').slice(0, 3).join(' ')
     if (sug >= 0) {
-      await page.locator('article').nth(sug).getByRole('button', { name: 'Keep' }).click()
+      await page.locator('article').nth(sug).getByRole('button', { name: /^Keep/ }).click()
       await expect(page.locator('article').nth(sug)).toContainText('Kept')
     }
     await expect(page.getByText('Your changes are not in the video yet')).toBeVisible()
@@ -345,13 +345,16 @@ async function integration() {
     const q = (s) => s.replace(/'/g, "''")
     const logN = () => Number(sql(`select count(*) from decision_log where project_id='${S.id}'`))
     const before = logN()
+    // groups of small cuts (#8) hide their cards: open them all so every op has a card
+    const closed = page.locator('.dr-group__toggle[aria-expanded=false]')
+    while (await closed.count()) await closed.first().click()
     const texts = await page.locator('article').allInnerTexts()
     const a = texts.findIndex((t) => t.includes('Applied'))
     const b = texts.findIndex((t, i) => i !== a && t.startsWith('Cut'))
     if (a < 0 || b < 0) throw blocked('need an applied card and a second cut card')
-    await page.locator('article').nth(a).getByRole('button', { name: 'Undo' }).click()      // -> undo
-    await page.locator('article').nth(b).getByRole('button', { name: 'Undo' }).click()      // -> undo (or none if it was undone)
-    await page.locator('article').nth(b).getByRole('button', { name: 'Keep' }).click()      // -> keep
+    await page.locator('article').nth(a).getByRole('button', { name: /^Undo/ }).click()      // -> undo
+    await page.locator('article').nth(b).getByRole('button', { name: /^Undo/ }).click()      // -> undo (or none if it was undone)
+    await page.locator('article').nth(b).getByRole('button', { name: /^Keep/ }).click()      // -> keep
     await expect.poll(logN, { timeout: 10_000 }).toBe(before + 3)
     const ops = (await project(S.id)).ops
     const db = Object.fromEntries(rows(`select op_id, coalesce(decision,'-') from edit_op where project_id='${q(S.id)}'`))
@@ -469,8 +472,10 @@ async function resilience() {
   await check(K, 'corrupt upload (random bytes .mp4) -> plain error, no server paths, a way out', 19, async () => {
     const page = await newPage()
     const up = await uploadUI(page, { name: 'corrupt.mp4', mimeType: 'video/mp4', buffer: randomBytes(200_000) })
-    if (up.status !== 201) { // rejecting it at upload is fine too, if the message is plain
+    if (up.status !== 201) { // refused at upload (#41): plain message, still on Upload, another file can be picked
+      if (up.status !== 415) throw new Error(`upload -> ${up.status}, want 415 or 201`)
       await expect(page.getByRole('alert')).toBeVisible()
+      await expect(page).not.toHaveURL(/analyzing/)
     } else {
       await waitFor(() => project(up.body.id).then((p) => p.status), (s) => s === 'failed', 60_000, 'corrupt project status')
       await page.waitForTimeout(2000)
@@ -479,9 +484,13 @@ async function resilience() {
     }
     const text = await page.locator('body').innerText()
     if (LEAK.test(text)) throw new Error(`screen leaks internals: "${text.match(new RegExp(`.{0,40}(${LEAK.source}).{0,60}`))?.[0]}"`)
-    await expect(page.getByRole('button', { name: /retry|try again|upload another/i }).or(page.getByRole('link', { name: /upload another/i })).first())
-      .toBeVisible({ timeout: 5000 }).catch(() => { throw new Error('error shown, but no Retry / Upload another') })
-    return up.status === 201 ? 'failed with a plain message and a way out' : `rejected at upload (${up.status})`
+    const wayOut = up.status === 201
+      ? page.getByRole('button', { name: /retry|try again|upload another/i }).or(page.getByRole('link', { name: /upload another/i }))
+      : page.getByRole('button', { name: /choose file/i })
+    await expect(wayOut.first()).toBeVisible({ timeout: 5000 })
+      .catch(() => { throw new Error('error shown, but no Retry / Upload another / Choose file') })
+    return up.status === 201 ? 'failed with a plain message and a way out'
+      : `refused at upload (415): "${(await page.getByRole('alert').innerText()).slice(0, 80)}"`
   })
   await check(K, 'non-video upload (.txt) -> 415, plain message on the Upload screen', null, async () => {
     const page = await newPage()
@@ -493,6 +502,19 @@ async function resilience() {
     return `415, "${alert}"`
   })
   await check(K, 'path traversal and bad ids -> 404 (same as #22)', 22, traversal)
+  await check(K, 'DELETE a project -> 204, files gone, then 404 everywhere (#43)', null, async () => {
+    const f = `${OUT}/delete-me.mp4` // 2 s, no speech: the pipeline is quick
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25:duration=2',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', f])
+    const id = await apiUpload(f)
+    const del = (await fetch(`${API}/api/projects/${id}`, { method: 'DELETE' })).status
+    if (del !== 204) throw new Error(`DELETE -> ${del}, want 204`)
+    const after = [(await fetch(`${API}/api/projects/${id}`)).status, (await fetch(`${API}/api/projects/${id}/media/proxy.mp4`)).status,
+      (await fetch(`${API}/api/projects/${id}`, { method: 'DELETE' })).status]
+    if (after.some((s) => s !== 404)) throw new Error(`after delete: GET/media/DELETE -> ${after}, want 404s`)
+    if (existsSync(`${DATA}/projects/${id}`)) throw new Error('project folder still on disk')
+    return `204, then ${after.join('/')}, folder gone`
+  })
   await check(K, 'SSE reconnect with Last-Event-ID resumes without duplicates', null, async () => {
     await readyProject()
     const all = await sse(S.id)
@@ -565,6 +587,18 @@ async function regression() {
     return `${n} pause cuts in ${ids.length} videos, all clear of words with >= 100 ms padding`
   })
   await check(K, 'GET /api/projects/%2e%2e/media/proxy.mp4 and non-hex ids -> 404', 22, traversal)
+  await check(K, 'Draft chat cannot fake a new draft on a real project', 12, async () => {
+    const page = await draftPage()
+    await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled()
+    if (await page.getByRole('button', { name: /^Change/ }).count()) throw new Error('a Change button is still shown')
+    return 'Send disabled, no Change buttons'
+  })
+  await check(K, '"Make Reels version" opens Export with Reels / Shorts picked', 13, async () => {
+    const page = await draftPage()
+    await page.getByRole('link', { name: 'Make Reels version' }).click()
+    await expect(page.getByRole('button', { name: /^Reels/ })).toHaveAttribute('aria-pressed', 'true')
+    return (await page.getByRole('button', { name: /^Reels/ }).innerText()).replace(/\n/g, ' · ')
+  })
 
   // crash during analysis: a fresh project, kill -9 while it is processing, start the API again
   const page = await newPage()
@@ -612,7 +646,7 @@ async function regression() {
     const texts = await dp.locator('article').allInnerTexts()
     const i = texts.findIndex((t) => t.startsWith('Cut'))
     if (i < 0) throw blocked('no cut card to toggle')
-    await dp.locator('article').nth(i).getByRole('button', { name: 'Undo' }).click()
+    await dp.locator('article').nth(i).getByRole('button', { name: /^Undo/ }).click()
     await dp.getByRole('button', { name: 'Update draft' }).click()
     await waitFor(() => project(S.id).then((p) => p.renders?.draft?.state), (s) => s === 'rendering', 60_000, 'draft render state')
     rendering = true

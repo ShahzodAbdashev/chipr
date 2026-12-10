@@ -1,20 +1,24 @@
 import asyncio
 import json
+import re
+import shutil
+import time
 import uuid
 from collections.abc import AsyncIterator
 from fractions import Fraction
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import UploadFile as StarletteUpload
 
 from app import repo
 from app.config import Settings
 from app.db import DecisionLog, Project, get_session
 from app.schemas import OpRead, OpUpdate, ProjectRead
-from app.services import overlays, pipeline, timeline
+from app.services import media, overlays, pipeline, timeline
 
 
 def valid_project_id(request: Request) -> None:
@@ -41,26 +45,57 @@ def get_settings(request: Request) -> Settings:
 Cfg = Annotated[Settings, Depends(get_settings)]
 
 
-@router.post("", response_model=ProjectRead, status_code=201)
-async def upload(request: Request, bg: BackgroundTasks, s: Session, cfg: Cfg, file: Annotated[UploadFile, File()]) -> Project:
+def _gb(n: int) -> str:
+    return f"{n / 1024**3:g} GB"
+
+
+async def _save_upload(file: object, cfg: Settings, too_big: str) -> tuple[str, str]:
+    """Copy the upload to a new project folder and check it is a video we can edit. Nothing is left on failure."""
+    if not isinstance(file, StarletteUpload):
+        raise HTTPException(422, "Send the video as the form field 'file'")
     name = Path(file.filename or "video").name
     if Path(name).suffix.lower() not in VIDEO_EXT and not (file.content_type or "").startswith("video/"):
         raise HTTPException(415, "Upload an MP4, MOV or WEBM video")
-
     project_id = uuid.uuid4().hex
     d = pipeline.project_dir(cfg, project_id)
     d.mkdir(parents=True)
-    size = 0
-    # ponytail: plain multipart; switch to tus resumable uploads for big files on bad networks
-    with (d / "source").open("wb") as out:
-        while chunk := await file.read(1024 * 1024):
-            size += len(chunk)
-            if size > cfg.max_upload_bytes:
-                out.close()
-                (d / "source").unlink()
-                d.rmdir()
-                raise HTTPException(413, "File is larger than 2 GB")
-            out.write(chunk)
+    try:
+        size = 0
+        # ponytail: plain multipart; switch to tus resumable uploads for big files on bad networks
+        with (d / "source").open("wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > cfg.max_upload_bytes:
+                    raise HTTPException(413, too_big)
+                out.write(chunk)
+        try:  # a real video of an allowed container, before any job starts
+            meta = await media.probe(d / "source")
+        except (media.MediaError, ValueError, KeyError):
+            raise HTTPException(415, pipeline.BAD_FILE) from None
+        if meta["duration"] > cfg.max_duration_s:
+            raise HTTPException(413, f"The video is {meta['duration'] / 60:.0f} min long. "
+                                     f"Videos up to {cfg.max_duration_s / 60:.0f} min can be edited.")
+    except BaseException:
+        await asyncio.to_thread(shutil.rmtree, d, True)
+        raise
+    return project_id, name
+
+
+@router.post("", response_model=ProjectRead, status_code=201)
+async def upload(request: Request, bg: BackgroundTasks, s: Session, cfg: Cfg) -> Project:
+    """One multipart field "file". The body is parsed here, after the size check, not by FastAPI before it."""
+    too_big = f"The file is larger than {_gb(cfg.max_upload_bytes)}"
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > cfg.max_upload_bytes + 64 * 1024:  # + multipart headers
+        raise HTTPException(413, too_big)  # refused before a byte of the body is read
+    # ponytail: Starlette spools the part to a temp file, then we copy it (written twice); a streaming parser
+    # straight into project_dir saves that. Chunked uploads without Content-Length are caught after spooling;
+    # the reverse proxy's body limit (client_max_body_size) stops those first in production.
+    form = await request.form(max_files=1, max_fields=5)
+    try:
+        project_id, name = await _save_upload(form.get("file"), cfg, too_big)
+    finally:
+        await form.close()  # the spooled temp file
 
     p = Project(id=project_id, filename=name, status="uploaded")
     s.add(p)
@@ -75,6 +110,18 @@ async def get_project(project_id: str, s: Session) -> Project:
     if p is None:
         raise HTTPException(404, "Project not found")
     return p
+
+
+@router.delete("/{project_id}", status_code=204)
+async def delete_project(project_id: str, s: Session, cfg: Cfg) -> Response:
+    """Delete my video: the upload, every render and every row of this project."""
+    p = await repo.get_project(s, project_id)
+    if p is None:
+        raise HTTPException(404, "Project not found")
+    if pipeline.is_busy(p):
+        raise HTTPException(409, "The video is still being edited. Delete it when this step is done.")
+    await pipeline.delete_project(s, cfg, p)
+    return Response(status_code=204)
 
 
 @router.post("/{project_id}/retry", response_model=ProjectRead, status_code=202)
@@ -139,12 +186,15 @@ async def render(project_id: str, which: str, request: Request, bg: BackgroundTa
 
 
 @router.get("/{project_id}/media/{name}")
-async def media_file(project_id: str, name: str, cfg: Cfg) -> FileResponse:
+async def media_file(project_id: str, name: str, cfg: Cfg, dl: str = "") -> FileResponse:
     path = pipeline.project_dir(cfg, project_id) / name
     if name not in MEDIA_FILES or not path.is_file():
         raise HTTPException(404, "Not found")
-    # previews play inline; the export and caption files download
-    return FileResponse(path, media_type=MEDIA_FILES[name], filename=None if name in ("proxy.mp4", "draft.mp4") else name)
+    # previews play inline; the export and caption files download, named dl (letters/digits of any script) if given
+    if name in ("proxy.mp4", "draft.mp4"):
+        return FileResponse(path, media_type=MEDIA_FILES[name])
+    stem = re.sub(r"[^\w-]+", "-", dl).strip("-_")[:100]
+    return FileResponse(path, media_type=MEDIA_FILES[name], filename=f"{stem}{path.suffix}" if stem else name)
 
 
 @router.get("/{project_id}/events")
@@ -156,18 +206,23 @@ async def events(
         if await repo.get_project(s, project_id) is None:
             raise HTTPException(404, "Project not found")
 
+    cfg: Settings = request.app.state.settings
+
     async def stream() -> AsyncIterator[str]:
-        last = int(last_event_id or 0)
+        last = int(last_event_id) if last_event_id and last_event_id.isdigit() else 0
+        until = time.monotonic() + cfg.sse_max_s  # then close; EventSource reconnects with Last-Event-ID
         # ponytail: polls Postgres every 0.4 s; use LISTEN/NOTIFY if many viewers
-        while not await request.is_disconnected():
+        while not await request.is_disconnected() and time.monotonic() < until:
             async with sm() as s:
                 evs = await repo.events_after(s, project_id, last)
-                p = await repo.get_project(s, project_id)
+                p = await s.get(Project, project_id)  # status only, without loading every op
+            if p is None:  # deleted meanwhile
+                return
             for e in evs:
                 last = e.id
                 data = {"step": e.step, "status": e.status, "pct": e.pct, "message": e.message}
                 yield f"id: {e.id}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-            if not evs and p is not None and p.status in ("ready", "failed"):
+            if not evs and p.status in ("ready", "failed"):
                 yield f"event: end\ndata: {json.dumps({'status': p.status})}\n\n"
                 return
             await asyncio.sleep(0.4)

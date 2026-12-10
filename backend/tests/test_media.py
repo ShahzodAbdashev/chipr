@@ -13,9 +13,9 @@ from app.services import llm, media, overlays, pipeline, quality, render, scribe
 FONTS = Settings().fonts_dir
 
 
-def gen_audio(path: Path, expr: str, seconds: float = 4.0) -> Path:
-    """Mono 48 kHz WAV from an ffmpeg aevalsrc expression."""
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"aevalsrc={expr}:s=48000:d={seconds}", str(path)],
+def gen_audio(path: Path, expr: str, seconds: float = 4.0, rate: int = 48000) -> Path:
+    """Mono WAV from an ffmpeg aevalsrc expression."""
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"aevalsrc={expr}:s={rate}:d={seconds}", str(path)],
                    check=True)
     return path
 
@@ -71,6 +71,13 @@ async def test_measure_finds_clipping(tmp_path):
     a = gen_audio(tmp_path / "clip.wav", "clip(3*sin(2*PI*220*t)\\,-1\\,1)")
     m = await media.measure_audio(a, [])
     assert m["clipped"] is True and "adeclip" in quality.voice_chain(m)[0]
+    assert m["clips"] == [[0.0, 4.0]]  # where: the report suggests re-recording it
+
+
+async def test_clips_found_only_where_the_sound_clips(tmp_path):
+    a = gen_audio(tmp_path / "clip2.wav", "if(between(t\\,3\\,5)\\,clip(3*sin(2*PI*220*t)\\,-1\\,1)\\,0.3*sin(2*PI*220*t))", 8)
+    m = await media.measure_audio(a, [])
+    assert m["clipped"] is True and m["clips"] == [[3.0, 5.0]]
 
 
 async def test_filter_audio_keeps_length(tmp_path):
@@ -81,8 +88,62 @@ async def test_filter_audio_keeps_length(tmp_path):
 
 
 async def test_visual_signals(tmp_path):
-    motion, brightness = await media.visual_signals(gen_video(tmp_path / "v.mp4"))
-    assert len(motion) == 4 and brightness is not None and 0 < brightness < 255
+    motion, pic = await media.visual_signals(gen_video(tmp_path / "v.mp4"))
+    assert len(motion) == 4 and pic["brightness"] is not None and 0 < pic["brightness"] < 255
+    assert pic["blur"] < media.BLUR and pic["blurry"] == [] and pic["dark"] == []
+
+
+def gen_soft_dark_video(src: Path) -> Path:
+    """0-4 s out of focus, 4-8 s dark."""
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=8",
+                    "-vf", "gblur=sigma=6:enable='between(t,0,4)',eq=brightness=-0.6:enable='gte(t,4)'",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src)], check=True)
+    return src
+
+
+async def test_visual_signals_find_blurry_and_dark_stretches(tmp_path):
+    _, pic = await media.visual_signals(gen_soft_dark_video(tmp_path / "soft.mp4"))
+    assert pic["blurry"] == [[0.0, 4.0]] and pic["dark"] == [[4.0, 8.0]]
+
+
+def test_runs_bridge_short_gaps_and_drop_short_stretches():
+    f, t = False, True
+    assert media.runs([t, t, f, t, f, f, f, t, t]) == [[0.0, 4.0]]
+    assert media.runs([t, t, f, t, f, f, f, t, t], min_s=1, gap=0) == [[0.0, 2.0], [3.0, 4.0], [7.0, 9.0]]
+
+
+async def test_render_reports_progress_in_order_up_to_done(tmp_path):
+    video = gen_video(tmp_path / "v.mp4", 6)
+    audio = gen_audio(tmp_path / "a.wav", "0.3*sin(2*PI*220*t)", 6)
+    tl = timeline.build([op("cut", 1, 2), op("cut", 3, 3.5)], 6)
+    seen: list[float] = []
+
+    async def progress(x: float) -> None:
+        seen.append(x)
+
+    await render.render(tl, [], video, audio, tmp_path / "out.mp4", 320, 180, "25", FONTS, progress=progress)
+    assert seen == sorted(seen) and seen[0] == 0.0 and seen[-1] == pytest.approx(1.0, abs=0.02)
+    assert seen[3] == pytest.approx(render.PIECES_SHARE)  # 3 pieces done, then the final pass
+
+
+@pytest.mark.parametrize(("name", "speech", "pause"), [
+    ("noisy room", "0.5*sin(2*PI*220*t)+0.05*(random(0)*2-1)", "0.05*(random(0)*2-1)"),  # pause noise -31 dB RMS
+    ("quiet mic", "0.008*sin(2*PI*220*t)+0.0001*(random(0)*2-1)", "0.0001*(random(0)*2-1)"),  # speech -45 dB RMS
+])
+async def test_silences_follow_the_recording_level(tmp_path, name, speech, pause):
+    # issue #26: fixed -35 dB -> noisy room: no pause found; quiet mic: all 6 s "silent"
+    a = gen_audio(tmp_path / "a.wav", f"if(between(t\\,2\\,4)\\,{pause}\\,{speech})", 6, 16000)  # like audio16k.wav
+    sil = await media.detect_silences(a, 6.0, 0.8)
+    assert len(sil) == 1, (name, sil)
+    assert sil[0][0] == pytest.approx(2.0, abs=0.06) and sil[0][1] == pytest.approx(4.0, abs=0.06)
+
+
+async def test_noise_measured_without_any_pause(tmp_path):
+    # issue #26: no pause found -> noise not measured -> no denoise and "audio is fine"
+    a = gen_audio(tmp_path / "n.wav", "0.3*sin(2*PI*220*t)*gt(sin(2*PI*1.5*t)\\,0)+0.05*(random(0)*2-1)")
+    m = await media.measure_audio(a, [])
+    assert m["noise_db"] == pytest.approx(-31, abs=2)
+    assert any(f.startswith("afftdn=nr=20") for f in quality.voice_chain(m)[0])
 
 
 def op(kind, start, end, **params):
