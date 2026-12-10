@@ -1,6 +1,7 @@
 """One function to ask Claude for JSON. LLM_BACKEND: "" off, "cli" = Claude Code on your subscription (dev only), "api" = Claude API."""
 import asyncio
 import json
+import tempfile
 
 from app.config import Settings
 
@@ -18,11 +19,14 @@ def extract_json(text: str) -> dict:
 
 async def ask_json(prompt: str, settings: Settings) -> dict:
     if settings.llm_backend == "cli":
-        # dev only: subscription terms don't allow serving customers this way
+        # dev only: subscription terms don't allow serving customers this way.
+        # Isolated: no tools, no user/project settings (hooks, plugins), cwd outside any repo so no CLAUDE.md is
+        # loaded. Without this every call carried ~40k tokens of unrelated context (measured 2026-12-10).
         proc = await asyncio.create_subprocess_exec(
             "claude", "-p", "--output-format", "json", "--model", settings.llm_model_cli,
+            "--tools", "", "--setting-sources", "",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            cwd=settings.data_dir,  # keep it away from this repo's CLAUDE.md
+            cwd=tempfile.gettempdir(),
         )
         out, err = await asyncio.wait_for(proc.communicate(prompt.encode()), timeout=600)
         if proc.returncode != 0:
