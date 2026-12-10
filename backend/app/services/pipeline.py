@@ -151,7 +151,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
 
                 # 3 · pauses
                 await emit("tone", "working", 30, "Listening for pauses")
-                silences = await media.detect_silences(d / "audio16k.wav", dur, settings.silence_db, settings.min_pause_s)
+                silences = await media.detect_silences(d / "audio16k.wav", dur, settings.min_pause_s)
                 await emit("tone", "done", 100, f"{len(silences)} long pauses")
 
                 # 2b · sound: measure, then fix only what is wrong
@@ -200,7 +200,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                 await emit("animation", "working", 40, "AI: picking moments to explain visually, writing the report")
                 try:
                     ans = await llm.ask_json(planner.enhance_prompt(words, cuts, notes, dur), settings)
-                    anims = planner.enhance_ops(ans, words, dur)
+                    anims = planner.enhance_ops(ans, words, cuts, dur)
                     ai_report = planner.report(ans, words)
                     cuts += anims
                     await emit("animation", "done", 100, f"{len(anims)} animations suggested")

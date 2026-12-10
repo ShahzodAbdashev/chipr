@@ -1,4 +1,5 @@
 """Timeline, planner, templates and voice chain: the pure parts of the edit workflow."""
+from itertools import pairwise
 from types import SimpleNamespace
 
 import pytest
@@ -91,7 +92,7 @@ def test_enhance_templates_validated_capped_and_not_overlapping():
         {"kind": "number", "from": 9, "to": 9, "params": {"value": "2", "label": "x"}, "confidence": 0.5},  # overlaps steps
         {"kind": "term", "from": 0, "to": 1, "params": {"term": "API", "definition": "x"}, "confidence": 0.9},  # first 2 s
     ]}
-    ops = planner.enhance_ops(ans, WORDS, 12.0)
+    ops = planner.enhance_ops(ans, WORDS, [], 12.0)
     assert [o.kind for o in ops] == ["title", "steps"]
     assert all(o.mode == "proposed" for o in ops)
     assert ops[0].end - ops[0].start >= overlays.TEMPLATES["title"].min_s
@@ -163,3 +164,47 @@ def test_list_card_dims_left_half_in_16x9_whole_frame_in_9x16():
     tall = overlays._list(0, 4, 720, 1280, "Plan", ["a", "b"])
     assert len([e for e in wide if r"\p1" in e]) > 1
     assert [e for e in tall if r"\p1" in e] == overlays._dim(0, 4, 720, 1280)
+
+
+def test_animation_cap_counts_the_edited_length():
+    # issue #27: 120 s raw with 40 s auto-cut = 80 s draft -> 3 animations (2/min), not 4 (raw length)
+    words = [{"w": f"w{i}", "start": i * 1.0, "end": i * 1.0 + 0.6} for i in range(120)]
+    cuts = [Op("cut", 10.7, 30.7, "pause", 0.9, "auto"), Op("cut", 60.7, 80.7, "pause", 0.9, "auto"),
+            Op("cut", 90.7, 110.7, "restart", 0.7, "proposed")]  # proposals don't shorten the draft
+    ans = {"edits": [{"kind": "number", "from": k, "to": k, "params": {"value": "1", "label": "x"}, "confidence": 0.9}
+                     for k in (5, 35, 50, 85, 115)]}
+    assert len(planner.enhance_ops(ans, words, [], 120.0)) == 4
+    assert len(planner.enhance_ops(ans, words, cuts, 120.0)) == 3
+    assert "at most 3 in total" in planner.enhance_prompt(words, cuts, [], 120.0)
+
+
+def test_animation_never_starts_or_ends_on_a_cut_word():
+    # issue #27: the anchor word was cut, the card started over the next kept sentence
+    cut = Op("cut", 4.9, 7.7, "restart", 0.9, "auto")  # words 5, 6, 7 gone
+    ans = {"edits": [{"kind": "term", "from": 6, "to": 8, "params": {"term": "API", "definition": "x"}, "confidence": 0.9},
+                     {"kind": "term", "from": 3, "to": 6, "params": {"term": "API", "definition": "x"}, "confidence": 0.9},
+                     {"kind": "number", "from": 8, "to": 9, "params": {"value": "2", "label": "x"}, "confidence": 0.8}]}
+    assert [(o.kind, o.signals["words"]) for o in planner.enhance_ops(ans, WORDS, [cut], 12.0)] == [("number", [8, 9])]
+
+
+def test_first_two_seconds_count_in_the_draft():
+    # word 3 starts at 3.0 s raw, but a 2 s intro cut puts it at 1.0 s in the draft: only a title may go there
+    intro = Op("cut", 0.0, 2.0, "Silent intro", 0.95, "auto")
+    ans = {"edits": [{"kind": "number", "from": 3, "to": 3, "params": {"value": "2", "label": "x"}, "confidence": 0.8}]}
+    assert len(planner.enhance_ops(ans, WORDS, [], 12.0)) == 1
+    assert planner.enhance_ops(ans, WORDS, [intro], 12.0) == []
+
+
+def test_caption_lines_never_overlap():
+    # issue #27: the last word was held 0.15 s past its end even when the next line had started -> 2 lines stacked
+    words = [{"w": f"so'z{i}", "start": i * 0.3, "end": i * 0.3 + 0.28} for i in range(7)]  # a full 7-word line
+    words += [{"w": "keyingi", "start": 2.12, "end": 2.5}, {"w": "qator", "start": 2.55, "end": 2.9}]
+    ass = overlays.build_ass(timeline.build([op("captions", 0, 4)], 4), words, 1280, 720)
+
+    def sec(ts):
+        h, m, s = ts.split(":")
+        return int(h) * 3600 + int(m) * 60 + float(s)
+    spans = sorted((sec(a), sec(b)) for a, b in (ln.split(",")[1:3] for ln in ass.splitlines() if ",Cap," in ln))
+    assert len(spans) == 9 and all(b <= c for (_, b), (c, _) in pairwise(spans))
+    assert spans[6] == (1.8, 2.12)  # was 1.8-2.23, over "keyingi" from 2.12
+    assert spans[-1][1] == pytest.approx(3.05)  # the very last word still lingers 0.15 s

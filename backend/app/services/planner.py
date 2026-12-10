@@ -7,7 +7,7 @@ Everything is validated here before it becomes an edit."""
 import math
 import re
 
-from app.services import overlays
+from app.services import overlays, timeline
 from app.services.rules import Op, word_span
 
 LANG = ("Write on-screen text (params) in the video's own language and spelling (Uzbek Latin if Uzbek). "
@@ -102,10 +102,16 @@ def cap_for(duration: float) -> int:
     return max(2, math.ceil(duration / 30))  # 2 per minute, a short video still gets its 2
 
 
+def cut_before(t: float, ops: list[Op]) -> float:
+    """Seconds the automatic cuts remove before source second t: source - this = draft time (#27)."""
+    cuts = timeline._union([(o.start, o.end) for o in ops if o.kind == "cut" and o.mode == "auto"])
+    return sum(max(0.0, min(b, t) - a) for a, b in cuts)
+
+
 def enhance_prompt(words: list[dict], ops: list[Op], notes: list[dict], duration: float) -> str:
     keep = kept_words(words, [o for o in ops if o.kind == "cut" and o.mode == "auto"])
     note_txt = "; ".join(f"#{n['at']} {n['type']}: {n['text']}" for n in notes) or "none"
-    return ENHANCE.format(cap=cap_for(duration), templates=overlays.prompt_catalogue(), lang=LANG,
+    return ENHANCE.format(cap=cap_for(duration - cut_before(duration, ops)), templates=overlays.prompt_catalogue(), lang=LANG,
                           duration=duration, notes=note_txt, transcript=packed(words, keep))
 
 
@@ -199,28 +205,32 @@ def cleanup_notes(answer: dict, words: list[dict]) -> list[dict]:
     return out
 
 
-def enhance_ops(answer: dict, words: list[dict], duration: float) -> list[Op]:
+def enhance_ops(answer: dict, words: list[dict], ops: list[Op], duration: float) -> list[Op]:
+    """ops: the edits so far. The cap counts the edited length, and an animation needs its first and last word
+    still in the video (#27)."""
     n, cands = len(words), []
+    keep = kept_words(words, [o for o in ops if o.kind == "cut" and o.mode == "auto"])
+    cap = cap_for(duration - cut_before(duration, ops))
     for e in answer.get("edits", []) if isinstance(answer.get("edits"), list) else []:
         if not isinstance(e, dict) or e.get("kind") not in overlays.TEMPLATES:
             continue
         t = overlays.TEMPLATES[e["kind"]]
         i, j = _idx(e.get("from"), n), _idx(e.get("to"), n)
         params = overlays.clean_params(e["kind"], e.get("params") if isinstance(e.get("params"), dict) else {})
-        if i is None or j is None or j < i or params is None:
+        if i is None or j is None or j < i or params is None or i not in keep or j not in keep:
             continue
         a = words[i]["start"]
         b = min(duration, max(words[j]["end"], a + t.min_s), a + t.max_s)
-        if a < 2 and e["kind"] != "title":
+        if a - cut_before(a, ops) < 2 and e["kind"] != "title":  # first 2 s of the draft, not of the raw file
             continue
         cands.append(Op(e["kind"], a, b, times(str(e.get("why", "")), words)[:200], _conf(e), "proposed", "animation", params,
                         {"source": "claude", "stage": "enhance", "words": [i, j]}))
-    # most confident first, no two on screen at once, at most cap_for(duration)
-    ops: list[Op] = []
+    # most confident first, no two on screen at once, at most cap
+    out: list[Op] = []
     for o in sorted(cands, key=lambda o: -o.confidence):
-        if len(ops) < cap_for(duration) and not any(o.start < x.end and x.start < o.end for x in ops):
-            ops.append(o)
-    return sorted(ops, key=lambda o: o.start)
+        if len(out) < cap and not any(o.start < x.end and x.start < o.end for x in out):
+            out.append(o)
+    return sorted(out, key=lambda o: o.start)
 
 
 def report(answer: dict, words: list[dict]) -> dict:

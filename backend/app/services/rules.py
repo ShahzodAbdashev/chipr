@@ -4,10 +4,15 @@ Every op stays its own reviewable item: overlaps are resolved once, in timeline.
 import re
 from dataclasses import dataclass, field, replace
 
-# Pure vocal fillers: safe to cut automatically.
-SOUND_FILLERS = {"eee", "ee", "eh", "ehh", "ehm", "em", "mmm", "mm", "umm", "um", "uh", "uhm", "aaa", "aa", "ээ", "эээ", "ммм", "мм"}
-# Real words that are often fillers: propose only, Claude judges the context.
-WORD_FILLERS = {"ya'ni", "xo'sh", "anaqa", "mana", "shunaqa", "ну", "вот", "короче", "значит", "типа", "like"}
+# Pure vocal fillers, any length ("eeee", "э-э", "hmm", "ммм"): safe to cut automatically. Never a real word:
+# a lone "a"/"а"/"e" is a word in English, Russian and Uzbek, so vowels need two letters.
+_SOUND = re.compile(r"e{2,}|e+h+m*|e+m+|a{2,}|u+h*m+|u+h+|h+m+|m{2,}|э+|э+м+|м{2,}|а{2,}|ы{2,}")
+# Real words that are often fillers: propose only, Claude judges the context. Apostrophe-less, Uzbek Cyrillic and
+# new-alphabet spellings too; several words = a phrase matched in sequence.
+WORD_FILLERS = {"ya'ni", "yani", "яъни", "xo'sh", "xosh", "xösh", "хўш", "anaqa", "анақа", "haligi", "ҳалиги", "халиги",
+                "mana", "мана", "shunaqa", "ну", "вот", "короче", "значит", "типа", "like",
+                "как бы", "в общем", "это самое", "так сказать", "you know"}
+_PHRASES = sorted((tuple(f.split()) for f in WORD_FILLERS), key=len, reverse=True)
 # Scribe audio events worth cutting (laughter, applause etc. are kept).
 CUT_EVENTS = ("cough", "throat", "sneez", "sniff", "yawn")
 
@@ -17,6 +22,10 @@ _PUNCT = re.compile(r"[^\w']+", re.UNICODE)
 
 def norm(word: str) -> str:
     return _PUNCT.sub("", word.translate(_APOS).lower()).strip("'")
+
+
+def sound_filler(word: str) -> bool:
+    return bool(_SOUND.fullmatch(norm(word)))
 
 
 @dataclass
@@ -41,17 +50,36 @@ def word_span(words: list[dict], i: int, j: int, pad: float = 0.08) -> tuple[flo
 
 
 def filler_cuts(words: list[dict]) -> list[Op]:
-    ops = []
-    for i, w in enumerate(words):
-        n = norm(w["w"])
-        if n in SOUND_FILLERS:
+    ops, i = [], 0
+    norms = [norm(w["w"]) for w in words]
+    while i < len(words):
+        if sound_filler(words[i]["w"]):
             a, b = word_span(words, i, i, 0.04)
-            ops.append(Op("cut", a, b, f"Filler sound '{w['w']}'", 0.9, "auto", signals={"rule": "filler", "word": n, "i": i}))
-        elif n in WORD_FILLERS:
-            a, b = word_span(words, i, i, 0.04)
-            ops.append(Op("cut", a, b, f"Possible filler word '{w['w']}'", 0.6, "proposed",
-                          signals={"rule": "filler_word", "word": n, "i": i}))
+            ops.append(Op("cut", a, b, f"Filler sound '{words[i]['w']}'", 0.9, "auto",
+                          signals={"rule": "filler", "word": norms[i], "i": i}))
+            i += 1
+            continue
+        n = next((len(p) for p in _PHRASES if tuple(norms[i:i + len(p)]) == p), 0)
+        if n:
+            a, b = word_span(words, i, i + n - 1, 0.04)
+            said = " ".join(w["w"] for w in words[i:i + n])
+            ops.append(Op("cut", a, b, f"Possible filler word '{said}'", 0.6, "proposed",
+                          signals={"rule": "filler_word", "word": " ".join(norms[i:i + n]), "i": i}))
+        i += max(n, 1)
     return ops
+
+
+def word_gaps(words: list[dict], events: list[dict], duration: float, min_s: float) -> list[tuple[float, float]]:
+    """Pauses from the transcript (#26): no loudness threshold to get wrong. Filler sounds don't count as speech;
+    kept sounds (laughter, applause) do."""
+    busy = sorted([(w["start"], w["end"]) for w in words if not sound_filler(w["w"])]
+                  + [(e["start"], e["end"]) for e in events if not any(k in e["w"].lower() for k in CUT_EVENTS)])
+    out, t = [], 0.0
+    for a, b in [*busy, (duration, duration)]:
+        if a - t >= min_s:
+            out.append((t, a))
+        t = max(t, b)
+    return out
 
 
 def event_cuts(events: list[dict]) -> list[Op]:
@@ -78,7 +106,7 @@ def snap_to_words(ops: list[Op], words: list[dict], min_s: float, pad: float) ->
     """Never cut into a word. The silence detector misses quiet words, so a pause cut is split around every real word
     (only filler sounds may go), keeping pad seconds from each; a piece stays if its gap is a long pause on its own.
     Event cuts (coughs) shrink out of the words they overlap."""
-    speech = [(w["start"], w["end"]) for w in words if norm(w["w"]) not in SOUND_FILLERS]
+    speech = [(w["start"], w["end"]) for w in words if not sound_filler(w["w"])]
     out = []
     for op in ops:
         rule = op.signals.get("rule")
@@ -129,7 +157,12 @@ def plan_rule_cuts(
     silences: list[tuple[float, float]], words: list[dict], duration: float, min_s: float, pad: float,
     motion: list[float] | None = None, events: list[dict] | None = None, faces: list | None = None,
 ) -> list[Op]:
+    """With a transcript, pauses come from word gaps; without one, from the audio's silences."""
+    if words:
+        silences = word_gaps(words, events or [], duration, min_s)
     ops = pause_cuts(silences, duration, min_s, pad)
+    if not words and sum(o.end - o.start for o in ops) > 0.8 * duration:
+        ops = []  # "silent" almost everywhere = the level gate misread quiet speech: don't cut the whole video
     if words:
         ops = snap_to_words(ops + event_cuts(events or []), words, min_s, pad) + filler_cuts(words)
         # without a transcript we can't tell "moving" from "talking while gesturing"
