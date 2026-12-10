@@ -10,7 +10,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from app.services import overlays
-from app.services.media import MediaError, _run
+from app.services.media import TIMEOUT_S, MediaError, _run
 from app.services.timeline import Seg, Timeline
 
 FADE = 0.015
@@ -25,11 +25,25 @@ async def _run_progress(args: list[str], total_s: float, on: Progress) -> None:
                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     assert proc.stdout is not None and proc.stderr is not None
     err = asyncio.create_task(proc.stderr.read())  # read both pipes: a full stderr pipe would block ffmpeg
-    async for line in proc.stdout:
-        key, _, val = line.decode(errors="replace").strip().partition("=")
-        if key == "out_time_us" and val.lstrip("-").isdigit():
-            await on(min(1.0, max(0.0, int(val) / 1e6 / max(total_s, 1e-3))))
-    if await proc.wait() != 0:
+
+    async def watch() -> int:
+        assert proc.stdout is not None
+        async for line in proc.stdout:
+            key, _, val = line.decode(errors="replace").strip().partition("=")
+            if key == "out_time_us" and val.lstrip("-").isdigit():
+                await on(min(1.0, max(0.0, int(val) / 1e6 / max(total_s, 1e-3))))
+        return await proc.wait()
+
+    try:
+        code = await asyncio.wait_for(watch(), TIMEOUT_S)
+    except BaseException as e:  # timeout or cancelled: never leave ffmpeg running (#41)
+        proc.kill()
+        await proc.wait()
+        err.cancel()
+        if isinstance(e, TimeoutError):
+            raise MediaError(f"ffmpeg timed out after {TIMEOUT_S:.0f} s") from None
+        raise
+    if code != 0:
         raise MediaError(f"ffmpeg failed: {(await err).decode(errors='replace')[-400:]}")
 
 

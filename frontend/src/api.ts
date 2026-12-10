@@ -18,6 +18,7 @@ export interface Report {
   notes?: { t: number; type: string; text: string }[]
   quality?: { overall: number; audio?: { score: number; issues: string[] }; video: { score: number; issues: string[] } }
   length?: { raw: number; draft: number; saved: number; recommended?: number; why?: string; parts?: { start: number; end: number; title: string }[] }
+  cost?: { usd: number; steps: Record<string, { usd: number; input_tokens?: number; output_tokens?: number; audio_s?: number }> }
 }
 export interface ApiProject {
   id: string; filename: string; status: string; duration: number | null
@@ -59,6 +60,12 @@ export async function retryProject(id: string): Promise<ApiProject> {
   const r = await fetch(`${API}/api/projects/${id}/retry`, { method: 'POST' })
   if (!r.ok) throw new Error(safeDetail(await r.text()) ?? `Retry failed (${r.status})`)
   return r.json()
+}
+
+// Delete my video: upload, renders and project rows. 409 while it is still being edited.
+export async function deleteProject(id: string): Promise<void> {
+  const r = await fetch(`${API}/api/projects/${id}`, { method: 'DELETE' })
+  if (!r.ok && r.status !== 404) throw new Error(safeDetail(await r.text()) ?? `Not deleted (${r.status})`)
 }
 
 export async function getTimeline(id: string): Promise<ApiTimeline> {

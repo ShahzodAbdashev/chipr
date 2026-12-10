@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useStore } from '../store'
-import { exportSize, fileStem, media, startRender, waitRender } from '../api'
+import { deleteProject, exportSize, fileStem, media, startRender, waitRender } from '../api'
 import { Icon } from '../ui'
 import './Export.css'
 
@@ -32,6 +32,31 @@ function Pills({ k, value, onPick }: { k: Key; value: string; onPick: (v: string
         ))}
       </div>
     </div>
+  )
+}
+
+// Delete my video, with an inline confirm step (no browser dialog).
+function DeleteVideo({ id }: { id: string }) {
+  const nav = useNavigate()
+  const [step, setStep] = useState<'idle' | 'confirm' | 'busy'>('idle')
+  const [error, setError] = useState('')
+  const del = async () => {
+    setStep('busy')
+    try {
+      await deleteProject(id)
+      nav('/', { replace: true, state: { notice: 'Your video and every edited copy were deleted from our server.' } })
+    } catch (e) {
+      setError((e as Error).message)
+      setStep('confirm')
+    }
+  }
+  if (step === 'idle') return <button className="ex-delete" onClick={() => setStep('confirm')}>Delete video</button>
+  return (
+    <span className="ex-delete-confirm" role="group" aria-label="Confirm delete">
+      <span>{error || 'Delete the upload and every render from our server? This cannot be undone.'}</span>
+      <button className="ex-delete ex-delete--yes" disabled={step === 'busy'} onClick={del}>{step === 'busy' ? 'Deleting…' : 'Delete'}</button>
+      <button className="ex-delete" disabled={step === 'busy'} onClick={() => { setStep('idle'); setError('') }}>Cancel</button>
+    </span>
   )
 }
 
@@ -94,6 +119,7 @@ export default function Export() {
       <header className="ex-header">
         <Link to="/draft" className="ex-back"><Icon.Back />Back to draft</Link>
         <span className="ex-title">{project.title}</span>
+        {id && <DeleteVideo id={id} />}
       </header>
 
       <main className="ex-main">

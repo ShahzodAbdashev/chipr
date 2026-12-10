@@ -59,3 +59,7 @@
 .ex-done { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--color-success); }
 .ex-again { padding: 0 4px; border: 0; background: none; color: var(--color-accent); font-size: 13px; font-weight: 600; }
 .ex-again:hover { color: var(--color-accent-light); }
+.ex-delete { background: none; border: 1px solid var(--color-border); border-radius: 8px; padding: 6px 12px; color: var(--color-fg-muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.ex-delete:hover { color: var(--color-fg); }
+.ex-delete--yes { color: var(--color-danger); border-color: var(--color-danger); }
+.ex-delete-confirm { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--color-fg-muted); }

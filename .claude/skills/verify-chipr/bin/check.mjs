@@ -472,8 +472,10 @@ async function resilience() {
   await check(K, 'corrupt upload (random bytes .mp4) -> plain error, no server paths, a way out', 19, async () => {
     const page = await newPage()
     const up = await uploadUI(page, { name: 'corrupt.mp4', mimeType: 'video/mp4', buffer: randomBytes(200_000) })
-    if (up.status !== 201) { // rejecting it at upload is fine too, if the message is plain
+    if (up.status !== 201) { // refused at upload (#41): plain message, still on Upload, another file can be picked
+      if (up.status !== 415) throw new Error(`upload -> ${up.status}, want 415 or 201`)
       await expect(page.getByRole('alert')).toBeVisible()
+      await expect(page).not.toHaveURL(/analyzing/)
     } else {
       await waitFor(() => project(up.body.id).then((p) => p.status), (s) => s === 'failed', 60_000, 'corrupt project status')
       await page.waitForTimeout(2000)
@@ -482,9 +484,13 @@ async function resilience() {
     }
     const text = await page.locator('body').innerText()
     if (LEAK.test(text)) throw new Error(`screen leaks internals: "${text.match(new RegExp(`.{0,40}(${LEAK.source}).{0,60}`))?.[0]}"`)
-    await expect(page.getByRole('button', { name: /retry|try again|upload another/i }).or(page.getByRole('link', { name: /upload another/i })).first())
-      .toBeVisible({ timeout: 5000 }).catch(() => { throw new Error('error shown, but no Retry / Upload another') })
-    return up.status === 201 ? 'failed with a plain message and a way out' : `rejected at upload (${up.status})`
+    const wayOut = up.status === 201
+      ? page.getByRole('button', { name: /retry|try again|upload another/i }).or(page.getByRole('link', { name: /upload another/i }))
+      : page.getByRole('button', { name: /choose file/i })
+    await expect(wayOut.first()).toBeVisible({ timeout: 5000 })
+      .catch(() => { throw new Error('error shown, but no Retry / Upload another / Choose file') })
+    return up.status === 201 ? 'failed with a plain message and a way out'
+      : `refused at upload (415): "${(await page.getByRole('alert').innerText()).slice(0, 80)}"`
   })
   await check(K, 'non-video upload (.txt) -> 415, plain message on the Upload screen', null, async () => {
     const page = await newPage()
@@ -496,6 +502,19 @@ async function resilience() {
     return `415, "${alert}"`
   })
   await check(K, 'path traversal and bad ids -> 404 (same as #22)', 22, traversal)
+  await check(K, 'DELETE a project -> 204, files gone, then 404 everywhere (#43)', null, async () => {
+    const f = `${OUT}/delete-me.mp4` // 2 s, no speech: the pipeline is quick
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25:duration=2',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', f])
+    const id = await apiUpload(f)
+    const del = (await fetch(`${API}/api/projects/${id}`, { method: 'DELETE' })).status
+    if (del !== 204) throw new Error(`DELETE -> ${del}, want 204`)
+    const after = [(await fetch(`${API}/api/projects/${id}`)).status, (await fetch(`${API}/api/projects/${id}/media/proxy.mp4`)).status,
+      (await fetch(`${API}/api/projects/${id}`, { method: 'DELETE' })).status]
+    if (after.some((s) => s !== 404)) throw new Error(`after delete: GET/media/DELETE -> ${after}, want 404s`)
+    if (existsSync(`${DATA}/projects/${id}`)) throw new Error('project folder still on disk')
+    return `204, then ${after.join('/')}, folder gone`
+  })
   await check(K, 'SSE reconnect with Last-Event-ID resumes without duplicates', null, async () => {
     await readyProject()
     const all = await sse(S.id)

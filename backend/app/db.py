@@ -53,10 +53,11 @@ class EditOp(Base):
 
 
 class DecisionLog(Base):
-    """Append-only: every keep/undo with the op's signals at that moment. Training data for tuning."""
+    """Append-only: every keep/undo with the op's signals at that moment. Training data for tuning.
+    No foreign key: the rows outlive a deleted project (#43); they hold no files and no transcript."""
     __tablename__ = "decision_log"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    project_id: Mapped[str] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[str] = mapped_column(String(32), index=True)
     op_id: Mapped[str] = mapped_column(String(32))
     kind: Mapped[str] = mapped_column(String(32))
     mode: Mapped[str] = mapped_column(String(16))

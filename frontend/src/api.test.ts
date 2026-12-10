@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { decideOp, exportSize, fileStem, getProject, media, mmss, projectPatch, retryProject, span, toEdit, waitRender, type ApiOp, type ApiProject } from './api'
+import { decideOp, deleteProject, exportSize, fileStem, getProject, media, mmss, projectPatch, retryProject, span, toEdit, waitRender, type ApiOp, type ApiProject } from './api'
 
 const op = (o: Partial<ApiOp>): ApiOp => ({
   op_id: 'op1', agent: 'cut', kind: 'cut', start: 0, end: 1, why: 'Long pause (1.0 s)', params: {},
@@ -124,6 +124,17 @@ describe('server calls', () => {
     await expect(decideOp('abc', 'op1', 'keep')).resolves.toBeUndefined()
     stubFetch([500, { detail: 'boom' }])
     await expect(decideOp('abc', 'op1', 'keep')).rejects.toThrow()
+  })
+
+  it('deleteProject sends DELETE; gone already is fine; 409 says why', async () => {
+    const calls = stubFetch([200, null])
+    await expect(deleteProject('abc')).resolves.toBeUndefined()
+    expect(calls[0][0]).toMatch(/\/api\/projects\/abc$/)
+    expect(calls[0][1]?.method).toBe('DELETE')
+    stubFetch([404, { detail: 'Project not found' }])
+    await expect(deleteProject('abc')).resolves.toBeUndefined()
+    stubFetch([409, { detail: 'The video is still being edited.' }])
+    await expect(deleteProject('abc')).rejects.toThrow('still being edited')
   })
 
   it('getProject: unknown id has a plain message', async () => {

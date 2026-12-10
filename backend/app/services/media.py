@@ -5,31 +5,47 @@ import math
 import re
 import statistics
 import subprocess
+import threading
 from pathlib import Path
 
 # MediaPipe BlazeFace full range (Apache-2.0): short range misses a speaker sitting 2 m+ from the camera
 FACE_MODEL = Path(__file__).resolve().parents[1] / "assets" / "blaze_face_full_range.tflite"
 
 
+# Uploads are read only as local files of these containers: no network protocols, no HLS/concat playlists that
+# point at other files or URLs.
+SAFE_INPUT = ("-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm")
+TIMEOUT_S = 3 * 3600  # one ffmpeg run; a 2 h video at full quality stays well under this
+PROBE_TIMEOUT_S = 60
+
+
 class MediaError(RuntimeError):
     pass
 
 
-async def _run(*args: str) -> tuple[str, str]:
+async def _run(*args: str, timeout: float = TIMEOUT_S) -> tuple[str, str]:
     proc = await asyncio.create_subprocess_exec(
         *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
-    out, err = await proc.communicate()
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout)
+    except BaseException as e:  # timeout or the job was cancelled: never leave ffmpeg running
+        proc.kill()
+        await proc.wait()
+        if isinstance(e, TimeoutError):
+            raise MediaError(f"{args[0]} timed out after {timeout:.0f} s") from None
+        raise
     if proc.returncode != 0:
         raise MediaError(f"{args[0]} failed: {err.decode(errors='replace')[-400:]}")
     return out.decode(errors="replace"), err.decode(errors="replace")
 
 
 async def probe(src: Path) -> dict:
-    out, _ = await _run("ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(src))
+    out, _ = await _run("ffprobe", "-v", "error", *SAFE_INPUT, "-print_format", "json", "-show_format",
+                        "-show_streams", str(src), timeout=PROBE_TIMEOUT_S)
     data = json.loads(out)
-    video = next((s for s in data["streams"] if s["codec_type"] == "video"), None)
-    if video is None:
+    video = next((s for s in data.get("streams", []) if s["codec_type"] == "video"), None)
+    if video is None or "duration" not in data.get("format", {}):
         raise MediaError("no video stream")
     return {
         "duration": float(data["format"]["duration"]),
@@ -42,13 +58,13 @@ async def probe(src: Path) -> dict:
 
 
 async def make_proxy(src: Path, dst: Path) -> None:
-    await _run("ffmpeg", "-y", "-v", "error", "-i", str(src), "-vf", "scale=-2:'min(720,ih)'",
+    await _run("ffmpeg", "-y", "-v", "error", *SAFE_INPUT, "-i", str(src), "-vf", "scale=-2:'min(720,ih)'",
                "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(dst))
 
 
 async def extract_audio(src: Path, dst: Path, rate: int = 16000) -> None:
-    await _run("ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn", "-ac", "1", "-ar", str(rate), str(dst))
+    await _run("ffmpeg", "-y", "-v", "error", *SAFE_INPUT, "-i", str(src), "-vn", "-ac", "1", "-ar", str(rate), str(dst))
 
 
 LEVEL_STEP = 0.05  # seconds per loudness window
@@ -173,7 +189,7 @@ async def visual_signals(proxy: Path) -> tuple[list[float], dict]:
 Face = tuple[float, float, float] | None  # centre x, centre y, width; all 0-1 of the frame
 
 
-def _detect_faces(proxy: Path, w: int, h: int) -> list[Face]:
+def _detect_faces(proxy: Path, w: int, h: int, timeout: float = TIMEOUT_S) -> list[Face]:
     """Biggest face per frame at 2 fps, read as raw RGB from ffmpeg one frame at a time (long videos stay small)."""
     import mediapipe as mp  # heavy import, only when a video is analyzed
     import numpy as np
@@ -185,12 +201,17 @@ def _detect_faces(proxy: Path, w: int, h: int) -> list[Face]:
                              "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
     out: list[Face] = []
     assert proc.stdout is not None
+    killer = threading.Timer(timeout, proc.kill)  # stuck ffmpeg or a huge file: stop reading, fail the step
+    killer.start()
     with vision.FaceDetector.create_from_options(opts) as det, proc:
         while len(buf := proc.stdout.read(w * h * 3)) == w * h * 3:
             img = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.frombuffer(buf, np.uint8).reshape(h, w, 3))
             boxes = [d.bounding_box for d in det.detect(img).detections]
             b = max(boxes, key=lambda b: b.width * b.height, default=None)
             out.append(None if b is None else ((b.origin_x + b.width / 2) / w, (b.origin_y + b.height / 2) / h, b.width / w))
+    killer.cancel()
+    if proc.returncode != 0:
+        raise MediaError(f"face detection ffmpeg failed or timed out (code {proc.returncode})")
     return out
 
 
