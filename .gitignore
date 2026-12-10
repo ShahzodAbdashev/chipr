@@ -23,3 +23,4 @@ frontend/e2e/.report/
 frontend/e2e/.shots/
 *.log
 .DS_Store
+.vite/
