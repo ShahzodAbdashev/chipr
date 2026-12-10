@@ -11,6 +11,11 @@ main, never merge, never delete issues.
 
 ## One iteration
 
+0. **Lock**: `tmp/board-loop.lock` holds `<issue> <role> <ISO time>` of the agent now running. If it exists, is
+   younger than 3 h, and that agent has not reported back yet (no completion notification for it in this session),
+   do nothing this iteration: reply "busy: <lock>" and stop. Write the lock right before spawning an agent, delete it
+   when the agent reports. Older than 3 h or no such agent alive (e.g. after a usage-limit stop) = stale: delete it and
+   go on; step 3 resumes the work.
 1. **Look**: `scripts/board.sh list`; `gh pr list --state all --search "is:pr author:@me" --limit 30`.
 2. **Close finished**: an issue in `verify` whose PR merged → `scripts/board.sh done <n>`; remove its worktree
    (`git worktree remove ../chipr-wt/<n>`).
