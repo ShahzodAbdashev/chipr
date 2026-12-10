@@ -15,7 +15,8 @@ Primary content: Uzbek-language lessons and talks (talking head, screen recordin
 - Edit model: every op stays separate in `edit_op`; `services/timeline.py` `build()` is the only place that resolves overlaps (active = auto and not undone, or kept) and maps source → output time. Claude refers to words by number, code turns them into word-edge times, so cuts never land mid-word.
 - Animations: `services/overlays.py` `TEMPLATES` is the single list (title, term, steps, compare, number, flow, note, recap, emphasis). Claude only picks a template and fills its slots; rendered as ASS through libass with Manrope (`ʻ` shown as `‘`, Manrope lacks U+02BB). Enhance edits are always proposals: they appear in the video after the user keeps them and updates the draft.
 - Decisions: `decision_log` is append-only, with the op's `signals`. `LLM_BACKEND=cli` for development; production refuses to start unless `APP_ENV=production` + `LLM_BACKEND=api` + key.
-- Not built yet: DeepFilterNet (ffmpeg `afftdn` used now; compare on the test set first), face detection (zoom/reframe crop the center), image template (needs an image source), 9:16 export, music, chat re-edit, render-piece cache, structured outputs on the API path.
+- Built (face + 9:16, issue #1): MediaPipe BlazeFace full range (`backend/app/assets/`, Apache-2.0) on the proxy at 2 fps → per-second `faces.json` (`[x, y, width]` 0-1, or null). Zoom/reframe crops centre on the median face of each piece (clamped inside the frame, centre if no face). `export_916` render → `export_916.mp4` (1080×1920 max, no upscaling), one still crop per piece around the face. Moving + no speech + no face = "Off camera" proposal (0.8).
+- Not built yet: DeepFilterNet (ffmpeg `afftdn` used now; compare on the test set first), smooth face panning inside a piece and screen + face split layout for 9:16, image template (needs an image source), 1:1 export, music, chat re-edit, render-piece cache, structured outputs on the API path.
 
 ## Product goal
 
@@ -129,8 +130,8 @@ backend/       FastAPI app
   app/services/planner.py  Claude prompts (word numbers) + validation of every answer
   app/services/overlays.py animation templates, captions, ASS/SRT
   app/services/quality.py  voice filter chain from measurements, quality scores
-  app/services/render.py   timeline -> mp4 (pieces, fades, concat, burn-in, loudnorm)
-  app/services/media.py    ffmpeg/ffprobe, no shell
+  app/services/render.py   timeline -> mp4 (pieces, face-centred crops, fades, concat, burn-in, loudnorm)
+  app/services/media.py    ffmpeg/ffprobe (no shell), MediaPipe face track
   app/services/scribe.py   ElevenLabs speech-to-text
   alembic/               migrations: every schema change goes here
   tests/                 pytest: unit, ffmpeg integration, API end-to-end, AI eval (-m eval)
