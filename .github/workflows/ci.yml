@@ -38,10 +38,12 @@ jobs:
   frontend:
     name: Frontend · types, unit tests, build
     runs-on: ubuntu-24.04
+    defaults:
+      run: { working-directory: frontend }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 18, cache: npm }
+        with: { node-version: 18, cache: npm, cache-dependency-path: frontend/package-lock.json }
       - run: npm ci
       - run: npm test
       - run: npm run build
@@ -64,10 +66,12 @@ jobs:
       - run: uv sync --locked && uv run alembic upgrade head
         working-directory: backend
       - uses: actions/setup-node@v4
-        with: { node-version: 18, cache: npm }
+        with: { node-version: 18, cache: npm, cache-dependency-path: frontend/package-lock.json }
       - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: frontend
       - run: npx playwright test
+        working-directory: frontend
         env: { LLM_BACKEND: "" }   # no AI in CI: rule cuts, sound, render, review, export
       - uses: actions/upload-artifact@v4
         if: failure()
-        with: { name: playwright-report, path: "e2e/.report\ne2e/.results" }
+        with: { name: playwright-report, path: "frontend/e2e/.report\nfrontend/e2e/.results" }

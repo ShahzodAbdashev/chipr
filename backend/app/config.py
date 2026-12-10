@@ -11,7 +11,7 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+asyncpg://chipr:chipr@127.0.0.1:54329/chipr"
     data_dir: Path = Path("./data")  # ponytail: local disk, move to R2 when we deploy
-    fonts_dir: Path = Path(__file__).resolve().parents[2] / "src" / "assets" / "fonts"  # Manrope (OFL), shared with the UI
+    fonts_dir: Path = Path(__file__).resolve().parents[2] / "frontend" / "src" / "assets" / "fonts"  # Manrope (OFL), shared with the UI
     max_upload_bytes: int = 2 * 1024**3
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 

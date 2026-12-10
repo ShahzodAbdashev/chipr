@@ -113,10 +113,12 @@ Target cost: under $1 per 10-minute video. Mostly Claude calls.
 
 ```
 design/        Claude Design source (5 screens), reference only
-src/           frontend: Vite + React 18 + TS + react-router, plain CSS
-  index.css    design tokens (black, #3F9CFB accent, Manrope: open font, Gilroy is licensed and kept out of git)
-  store.tsx    mock project state; replace with API calls
-  screens/     Upload, Analyzing, Draft, Editor, Export
+frontend/      Vite + React 18 + TS + react-router, plain CSS
+  src/index.css    design tokens (black, #3F9CFB accent, Manrope: open font, Gilroy is licensed and kept out of git)
+  src/api.ts       client for the backend (+ api.test.ts, Vitest)
+  src/store.tsx    project state shared by screens (mock data until a video goes through the backend)
+  src/screens/     Upload, Analyzing, Draft, Editor, Export
+  e2e/             Playwright: real browser through the whole flow against the real backend
 backend/       FastAPI app
   app/main.py            app factory, CORS, lifespan
   app/db.py              SQLAlchemy models: project, job_event, edit_op
@@ -131,8 +133,9 @@ backend/       FastAPI app
   app/services/media.py    ffmpeg/ffprobe, no shell
   app/services/scribe.py   ElevenLabs speech-to-text
   alembic/               migrations: every schema change goes here
-  tests/                 pytest: rules unit tests + API end-to-end on a generated video
-src/api.ts     frontend client for the backend
+  tests/                 pytest: unit, ffmpeg integration, API end-to-end, AI eval (-m eval)
+  scripts/               make_seed.py, seed_from_video.py: dev videos with known transcripts
+.github/workflows/ci.yml  backend, frontend, e2e on every push and PR
 research_notes/, reports/   backend research, read before backend work
 ```
 
@@ -147,9 +150,11 @@ docker compose up -d                      # Postgres on 127.0.0.1:54329
 .venv/bin/uv run pytest -q                 # must pass (pytest -m eval: AI eval with the real LLM)
 .venv/bin/ruff check app tests
 
-# frontend (from repo root)
+# frontend (from frontend/)
 npm run dev                                # http://localhost:5173, talks to :8000
 npm run build                              # must pass with zero TS errors
+npm test                                   # Vitest, must pass
+npx playwright test                        # real browser e2e; needs Postgres, starts/reuses both servers
 ```
 
 Keys go in `backend/.env` (copy `.env.example`). Claude runs through the Claude Code CLI by default in development (`LLM_BACKEND=cli`).

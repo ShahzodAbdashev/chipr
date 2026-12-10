@@ -33,14 +33,14 @@ Ordered from "needed this week" to "needed later". Each topic: why it matters he
 ### 5. Server-Sent Events (live progress)
 - **Why**: the agents graph updates live through SSE.
 - **Learn**: `text/event-stream` format, `id:` and `Last-Event-ID` for resuming, `EventSource` in the browser, SSE vs WebSocket.
-- **Code**: `events()` in `projects.py`, `useLive()` in `src/screens/Analyzing.tsx`
+- **Code**: `events()` in `projects.py`, `useLive()` in `frontend/src/screens/Analyzing.tsx`
 - **Exercise**: `curl -N localhost:8000/api/projects/<id>/events` and watch the raw stream.
 - **Read**: MDN "Using server-sent events"
 
 ### 6. React + TypeScript basics
 - **Why**: the five screens.
 - **Learn**: components, `useState`, `useEffect` with cleanup, context (`store.tsx`), react-router.
-- **Code**: `src/store.tsx`, `src/api.ts`, `src/screens/*`
+- **Code**: `frontend/src/store.tsx`, `frontend/src/api.ts`, `frontend/src/screens/*`
 - **Exercise**: show the real video duration on the "Your video" card in Analyzing (it still shows mock 04:36).
 - **Read**: https://react.dev/learn
 

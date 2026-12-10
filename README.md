@@ -48,7 +48,8 @@ docker compose up -d              # Postgres on 127.0.0.1:54329
 uv sync && uv run alembic upgrade head
 uv run uvicorn app.main:app --port 8000 --reload
 
-# frontend (repo root)
+# frontend
+cd frontend
 npm install && npm run dev        # http://localhost:5173
 ```
 
@@ -63,12 +64,12 @@ AI in development runs through the Claude Code CLI (`LLM_BACKEND=cli`); producti
 | `cd backend && uv run pytest` | unit (rules, timeline, planner, templates, voice chain), ffmpeg (measurements find planted noise/hum/clipping, renders stay in sync), API end-to-end (upload → draft → undo → re-render → export, decision log) | ~15 s |
 | `cd backend && uv run pytest --cov` | same, with coverage | |
 | `cd backend && uv run pytest -m eval` | **AI eval**: the real LLM must find every planted problem in the seed lesson and cut nothing good | ~30 s, calls Claude |
-| `npm test` | frontend logic (API → screen data) | ~1 s |
-| `npx playwright test` | real Chromium clicks through upload → analyzing → draft → undo → update → report → export → download | ~15 s |
-| `npm run build`, `uv run ruff check app tests scripts` | types, lint | |
+| `cd frontend && npm test` | frontend logic (API → screen data) | ~1 s |
+| `cd frontend && npx playwright test` | real Chromium clicks through upload → analyzing → draft → undo → update → report → export → download | ~15 s |
+| `cd frontend && npm run build`, `uv run ruff check app tests scripts` | types, lint | |
 
 CI (`.github/workflows/ci.yml`) runs all of them except the AI eval on every push and pull request.
 
 ## Fonts
 
-UI and captions use [Manrope](https://github.com/googlefonts/manrope) (SIL Open Font License, `src/assets/fonts/OFL.txt`).
+UI and captions use [Manrope](https://github.com/googlefonts/manrope) (SIL Open Font License, `frontend/src/assets/fonts/OFL.txt`).

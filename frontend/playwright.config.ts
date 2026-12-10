@@ -12,7 +12,7 @@ export default defineConfig({
   use: { baseURL: 'http://localhost:5173', trace: 'retain-on-failure', video: 'retain-on-failure', screenshot: 'only-on-failure' },
   projects: [{ name: 'chromium', use: { browserName: 'chromium', viewport: { width: 1440, height: 1000 } } }],
   webServer: [
-    { command: 'cd backend && .venv/bin/uvicorn app.main:app --port 8000', url: 'http://localhost:8000/api/health', reuseExistingServer: true, timeout: 60_000 },
+    { command: 'cd ../backend && .venv/bin/uvicorn app.main:app --port 8000', url: 'http://localhost:8000/api/health', reuseExistingServer: true, timeout: 60_000 },
     { command: 'npm run dev -- --port 5173 --strictPort', url: 'http://localhost:5173', reuseExistingServer: true, timeout: 60_000 },
   ],
 })
