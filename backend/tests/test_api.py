@@ -424,6 +424,45 @@ async def test_new_ops_follow_logged_decisions(client, sample_video):
             await s.commit()
 
 
+async def test_untouched_applied_ops_of_exported_projects_count_as_kept(client):
+    """#68: an exported project's applied ops the user left alone are keeps; undone ones stay undos; proposals,
+    and projects never exported, count nothing. calibration_since drops older projects and decisions."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import delete
+
+    from app.db import DecisionLog, EditOp, Project
+    from app.services import calibration
+
+    sig = {"rule": "implicit68"}
+    sm = client.app.state.sessionmaker
+
+    def ops(pid, n_auto, n_undo=0, n_proposed=0):
+        modes = [("auto", None)] * n_auto + [("auto", "undo")] * n_undo + [("proposed", None)] * n_proposed
+        return [EditOp(project_id=pid, op_id=f"op{i}", agent="cut", kind="cut", start=i, end=i + 0.5, why="p",
+                       confidence=0.9, mode=m, decision=d, signals=sig) for i, (m, d) in enumerate(modes)]
+
+    async with sm() as s:
+        s.add_all([Project(id="imp68a", filename="a.mp4", renders={"export_916": {"state": "ready"}}),
+                   Project(id="imp68b", filename="b.mp4", renders={"export": {"state": "failed"}, "draft": {"state": "ready"}})])
+        await s.flush()
+        s.add_all(ops("imp68a", 5, n_undo=2, n_proposed=3) + ops("imp68b", 4))
+        # the user undid op5 and op6; op0 was undone, then the undo was taken back: it shipped applied
+        s.add_all(DecisionLog(project_id="imp68a", op_id=f"op{i}", kind="cut", mode="auto", confidence=0.9,
+                              decision=d, signals=sig) for i, d in ((5, "undo"), (6, "undo"), (0, "undo"), (0, None)))
+        await s.commit()
+    try:
+        async with sm() as s:
+            st = (await calibration.load(s))["rule:implicit68"]
+            assert (st["n"], st["keep"], st["undo"]) == (7, 5, 2)
+            assert "rule:implicit68" not in await calibration.load(s, datetime.now(UTC) + timedelta(minutes=1))
+    finally:
+        async with sm() as s:
+            await s.execute(delete(DecisionLog).where(DecisionLog.project_id.like("imp68%")))
+            await s.execute(delete(Project).where(Project.id.like("imp68%")))
+            await s.commit()
+
+
 async def test_job_limit_queues_the_second_job(client, monkeypatch):
     import asyncio
 

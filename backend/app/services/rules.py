@@ -5,12 +5,13 @@ import re
 from dataclasses import dataclass, field, replace
 
 # Pure vocal fillers, any length ("eeee", "э-э", "hmm", "ммм"): safe to cut automatically. Never a real word:
-# a lone "a"/"а"/"e" is a word in English, Russian and Uzbek, so vowels need two letters.
-_SOUND = re.compile(r"e{2,}|e+h+m*|e+m+|a{2,}|u+h*m+|u+h+|h+m+|m{2,}|э+|э+м+|м{2,}|а{2,}|ы{2,}")
+# a lone "a"/"а"/"e" is a word in English, Russian and Uzbek, so vowels need two letters, and "a" three:
+# Uzbek "a-a" / "aa" means "no" (#56), so it is a WORD_FILLER below.
+_SOUND = re.compile(r"e{2,}|e+h+m*|e+m+|a{3,}|u+h*m+|u+h+|h+m+|m{2,}|э+|э+м+|м{2,}|а{3,}|ы{2,}")
 # Real words that are often fillers: propose only, Claude judges the context. Apostrophe-less, Uzbek Cyrillic and
 # new-alphabet spellings too; several words = a phrase matched in sequence.
 WORD_FILLERS = {"ya'ni", "yani", "яъни", "xo'sh", "xosh", "xösh", "хўш", "anaqa", "анақа", "haligi", "ҳалиги", "халиги",
-                "mana", "мана", "shunaqa", "ну", "вот", "короче", "значит", "типа", "like",
+                "mana", "мана", "shunaqa", "aa", "аа", "ну", "вот", "короче", "значит", "типа", "like",
                 "как бы", "в общем", "это самое", "так сказать", "you know"}
 _PHRASES = sorted((tuple(f.split()) for f in WORD_FILLERS), key=len, reverse=True)
 # Scribe audio events worth cutting (laughter, applause etc. are kept).

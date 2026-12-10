@@ -6,6 +6,9 @@ Claude answers with word numbers, never seconds: code turns them into times on w
 Everything is validated here before it becomes an edit."""
 import math
 import re
+from collections.abc import Sequence
+from types import SimpleNamespace
+from typing import Any
 
 from app.services import overlays, timeline
 from app.services.rules import Op, word_span
@@ -234,6 +237,41 @@ def enhance_ops(answer: dict, words: list[dict], ops: list[Op], duration: float)
         if len(out) < cap and not any(o.start < x.end and x.start < o.end for x in out):
             out.append(o)
     return sorted(out, key=lambda o: o.start)
+
+
+def fit_animations(ops: Sequence[Any], duration: float, fps: float = 0.0) -> tuple[list[Any], list[dict]]:
+    """Re-check the active animations on the draft the current decisions make, at every render (#57): kept cuts
+    shorten the draft after enhance_ops checked it. A card shorter than its template's min_s in draft time gets a
+    later source end (across the cuts) so it is long enough; one with no room for that, overlapping another card,
+    or over the cap (2/min of the draft length) is left out with a reason. User-kept cards first, then the most
+    confident. The ops are never changed: an extended card is a copy. Returns (ops to build, dropped)."""
+    def anim(o: Any) -> bool:
+        return o.kind in overlays.TEMPLATES and timeline.active(o)
+
+    rest = [o for o in ops if not anim(o)]
+    tl = timeline.build(rest, duration, fps=fps)  # cards and their zooms never change the timing
+    cap, out, dropped = cap_for(tl.duration), [], []
+    placed: list[tuple[float, float]] = []  # draft spans of the cards that stay
+    for o in sorted(filter(anim, ops), key=lambda o: (o.decision != "keep", -o.confidence)):
+        end: float | None = o.end
+        span, why, need = tl.span(o.start, o.end), "", overlays.TEMPLATES[o.kind].min_s
+        if span and span[1] - span[0] < need - 0.05:
+            end, span = tl.to_src(span[0] + need), (span[0], span[0] + need)
+        if span is None:
+            why = "its words were cut"
+        elif end is None:
+            why = f"shorter than {need:g} s and the video ends"
+        elif any(span[0] < y and x < span[1] for x, y in placed):
+            why = "it would overlap another animation"
+        elif len(placed) >= cap:
+            why = f"over the limit of {cap} for a {tl.duration:.0f} s draft"
+        if why or span is None:
+            dropped.append({"op_id": getattr(o, "op_id", None), "kind": o.kind, "why": why})
+            continue
+        placed.append(span)
+        out.append(o if end == o.end else SimpleNamespace(kind=o.kind, start=o.start, end=end, params=o.params,
+                                                          mode=o.mode, decision=o.decision))
+    return rest + out, dropped
 
 
 def report(answer: dict, words: list[dict]) -> dict:

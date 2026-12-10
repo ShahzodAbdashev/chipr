@@ -16,7 +16,7 @@ const backend = [
   `.venv/bin/python scripts/fresh_db.py ${DB}`,
   `rm -rf ${DATA}`,
   `export DATABASE_URL=postgresql+asyncpg://chipr:chipr@127.0.0.1:54329/${DB} DATA_DIR=${DATA}`,
-  `export LLM_BACKEND=${process.env.LLM_BACKEND ?? ''} ELEVENLABS_API_KEY= CORS_ORIGINS='["http://localhost:${WEB}"]'`,
+  `export LLM_BACKEND=${process.env.LLM_BACKEND ?? ''} ELEVENLABS_API_KEY= CALIBRATION_ENABLED=false CORS_ORIGINS='["http://localhost:${WEB}"]'`,
   '.venv/bin/alembic upgrade head',
   `exec .venv/bin/uvicorn app.main:app --port ${API}`,
 ].join(' && ')

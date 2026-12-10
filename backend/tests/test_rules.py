@@ -129,3 +129,14 @@ def test_fillers_uzbek_russian_variants_and_phrases():
     assert (phrase.start, phrase.end) == (14.96, 16.54)  # both words, never into "короче" or "типа"
     # real words stay: one-letter words, a lone "в" or "это"
     assert filler_cuts([w(x, k, k + 0.5) for k, x in enumerate(["a", "а", "e", "в", "это", "salom"])]) == []
+
+
+def test_uzbek_aa_no_is_only_proposed():
+    # issue #56: "a-a" (= no) was cut automatically as a filler sound. Now Claude judges it in context;
+    # a drawn-out "aaa" is still a sound. It stays speech, so a pause cut never swallows it.
+    from app.services.rules import filler_cuts, sound_filler
+    ops = filler_cuts([w(x, k, k + 0.5) for k, x in enumerate(["A-a,", "aa", "а-а", "Aaa", "аааа"])])
+    assert [(o.signals["word"], o.mode, o.signals["rule"]) for o in ops] == [
+        ("aa", "proposed", "filler_word"), ("aa", "proposed", "filler_word"), ("аа", "proposed", "filler_word"),
+        ("aaa", "auto", "filler"), ("аааа", "auto", "filler")]
+    assert not sound_filler("a-a")
