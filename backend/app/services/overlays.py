@@ -5,7 +5,7 @@ Claude picks a template and fills its slots; it never designs the animation itse
 from dataclasses import dataclass
 from itertools import pairwise
 
-from app.services.rules import SOUND_FILLERS, norm
+from app.services.rules import norm, sound_filler
 from app.services.timeline import Timeline
 
 ACCENT = "&H00FB9C3F&"  # #3F9CFB (ASS colours are BGR)
@@ -177,7 +177,7 @@ def caption_lines(tl: Timeline, words: list[dict]) -> list[list[tuple[str, float
     """Kept words in output time, grouped into short caption lines."""
     kept = []
     for w in words:
-        if norm(w["w"]) in SOUND_FILLERS:
+        if sound_filler(w["w"]):
             continue
         mid = (w["start"] + w["end"]) / 2
         if not any(s.start <= mid < s.end for s in tl.segs):
@@ -204,9 +204,12 @@ def build_ass(tl: Timeline, words: list[dict], w: int, h: int) -> str:
             evs += _render(o.kind, o.params, span[0], span[1], w, h)
     if tl.captions:
         emph = [(tl.span(a, b), {norm(x) for x in ws}) for a, b, ws in tl.emphasis]
-        for line in caption_lines(tl, words):
+        lines = caption_lines(tl, words)
+        for n, line in enumerate(lines):
+            # the last word lingers 0.15 s, but never into the next line: two lines would stack on screen (#27)
+            last = min(line[-1][2] + 0.15, lines[n + 1][0][1] if n + 1 < len(lines) else float("inf"))
             for k, (_, a, _) in enumerate(line):
-                b = line[k + 1][1] if k + 1 < len(line) else line[-1][2] + 0.15
+                b = line[k + 1][1] if k + 1 < len(line) else last
                 parts = []
                 for j, (word, wa, _) in enumerate(line):
                     strong = any(s and s[0] <= wa < s[1] and norm(word) in ws for s, ws in emph)

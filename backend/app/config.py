@@ -25,7 +25,6 @@ class Settings(BaseSettings):
     # Cut rules (see CLAUDE.md): long pause = 0.8 s+, keep 0.2 s padding each side.
     min_pause_s: float = 0.8
     pause_pad_s: float = 0.2
-    silence_db: float = -35.0
 
     @model_validator(mode="after")
     def _llm_backend_fits_env(self) -> "Settings":

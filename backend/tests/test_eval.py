@@ -49,7 +49,7 @@ async def run():
     ops = planner.apply_verdicts(ans, rule_ops) + planner.cleanup_ops(ans, words, dur)
     notes = planner.cleanup_notes(ans, words)
     ans2 = await llm.ask_json(planner.enhance_prompt(words, ops, notes, dur), cfg)
-    return words, ops, notes, planner.enhance_ops(ans2, words, dur), planner.report(ans2, words)
+    return words, ops, notes, planner.enhance_ops(ans2, words, ops, dur), planner.report(ans2, words)
 
 
 async def test_cleanup_finds_planted_problems(run):

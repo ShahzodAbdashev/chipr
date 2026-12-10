@@ -1,4 +1,3 @@
-from app.services.media import parse_silences
 from app.services.rules import norm, plan_rule_cuts
 
 
@@ -29,26 +28,20 @@ def test_fillers_auto_vs_proposed_and_never_cut_words():
 
 
 def test_pause_cuts_never_contain_words_and_keep_padding():
-    # issue #15: silencedetect calls 4.1-7.4 silent, but a quiet "mana" is spoken at 5-5.4
+    # issue #15: the audio gate called 4.1-7.4 silent, but a quiet "mana" is spoken at 5-5.4.
+    # With a transcript the pauses are the word gaps (#26): the audio's claim doesn't matter
     words = [w("salom", 3, 4), w("mana", 5, 5.4), w("bu", 7.5, 7.8), w("dars", 7.9, 8.4)]
-    ops = plan_rule_cuts([(4.1, 7.4)], words, 10.0, 0.8, 0.2)
-    pauses = [(round(o.start, 2), round(o.end, 2)) for o in ops if o.signals["rule"] == "pause"]
-    assert pauses == [(4.3, 4.8), (5.6, 7.2)]  # split around "mana", 200 ms from every word
-    assert any(o.signals["rule"] == "filler_word" for o in ops)  # "mana" stays a reviewable proposal
-    # silence edges right next to words: the cut still keeps 200 ms on both sides
-    ops = plan_rule_cuts([(5.3, 7.6)], words, 10.0, 0.8, 0.2)
-    assert [(round(o.start, 2), round(o.end, 2)) for o in ops if o.signals["rule"] == "pause"] == [(5.6, 7.3)]
+    for silences in ([(4.1, 7.4)], [(5.3, 7.6)], []):
+        ops = plan_rule_cuts(silences, words, 10.0, 0.8, 0.2)
+        pauses = [(round(o.start, 2), round(o.end, 2)) for o in ops if o.signals["rule"] == "pause"]
+        assert pauses == [(0.0, 2.8), (4.2, 4.8), (5.6, 7.3), (8.6, 10.0)]  # around "mana", 200 ms from every word
+        assert any(o.signals["rule"] == "filler_word" for o in ops)  # "mana" stays a reviewable proposal
 
 
 def test_event_cuts_snap_out_of_words():
     words = [w("salom", 0.0, 1.4), w("dars", 2.0, 2.5)]
     ops = plan_rule_cuts([], words, 3.0, 0.8, 0.2, events=[{"w": "(cough)", "start": 1.2, "end": 1.9}])
     assert [(o.start, o.end) for o in ops if o.signals["rule"] == "event"] == [(1.4, 1.9)]
-
-
-def test_parse_silences_open_ended():
-    err = "silence_start: 0\nsilence_end: 2.01 | silence_duration: 2.01\nsilence_start: 5.5\n"
-    assert parse_silences(err, 8.0) == [(0.0, 2.01), (5.5, 8.0)]
 
 
 def test_moving_without_speech_is_proposed():
@@ -80,3 +73,59 @@ def test_llm_backend_must_fit_env():
     with pytest.raises(ValueError):
         Settings(_env_file=None, llm_backend="api", anthropic_api_key="")
     assert Settings(_env_file=None, app_env="production", llm_backend="api", anthropic_api_key="k").llm_backend == "api"
+
+
+def test_silence_threshold_follows_noise_floor_and_speech_level():
+    # issue #26: a fixed -35 dB found no pause in a noisy room and called a quiet mic's speech silence
+    from app.services.media import silence_threshold
+
+    def lv(noise, speech):  # 70% of the windows are pauses at the noise floor, 30% speech
+        return [noise] * 70 + [speech] * 30
+    assert silence_threshold(lv(-60, -20)) == -45.0  # studio: speech - 25 (the old fixed -35 was fine here)
+    assert silence_threshold(lv(-32, -14)) == -26.0  # noisy room: noise -32 is over -35; threshold 6 dB over the noise
+    assert silence_threshold(lv(-85, -50)) == -73.3  # quiet mic: speech -50 is under -35; threshold a third up
+    assert silence_threshold(lv(-30, -24)) is None  # speech 6 dB over noise: can't tell pauses by level
+    assert silence_threshold([]) is None
+
+
+def test_silences_from_levels_runs_of_quiet_windows():
+    from app.services.media import silences_from_levels
+    levels = [-20.0] * 10 + [-50.0] * 20 + [-20.0] * 4 + [-50.0] * 40  # 0.05 s windows
+    assert silences_from_levels(levels, -40.0, 0.8, 3.7) == [(0.5, 1.5), (1.7, 3.7)]  # open at the end
+    assert silences_from_levels(levels, None, 0.8, 3.7) == []
+
+
+def test_transcript_pauses_come_from_word_gaps():
+    # noisy room: the audio gate found no silence at all, the transcript still shows the 1.5 s pause
+    words = [w("salom", 0.0, 1.0), w("eee", 1.3, 1.6), w("bugun", 2.5, 3.0), w("dars", 3.1, 4.0)]
+    ops = plan_rule_cuts([], words, 4.0, 0.8, 0.2)
+    pauses = [(round(o.start, 2), round(o.end, 2)) for o in ops if o.signals["rule"] == "pause"]
+    assert pauses == [(1.2, 2.3)]  # gap 1.0-2.5 (the "eee" inside goes with it), 200 ms from both words
+    # laughter is a kept sound, not a pause
+    laugh = plan_rule_cuts([], words, 4.0, 0.8, 0.2, events=[{"w": "(laughter)", "start": 1.2, "end": 2.0}])
+    assert not [o for o in laugh if o.signals["rule"] == "pause"]
+
+
+def test_quiet_mic_without_transcript_is_not_cut_away():
+    # issue #26 repro: silence (0, 60) on a 60 s video was a 'Silent intro' 0-59.8 -> a 0.2 s draft
+    assert plan_rule_cuts([(0.0, 60.0)], [], 60.0, 0.8, 0.2) == []
+    assert plan_rule_cuts([(0.0, 50.0)], [], 60.0, 0.8, 0.2) == []  # 83% "silent": still a misread
+    assert len(plan_rule_cuts([(0.0, 40.0)], [], 60.0, 0.8, 0.2)) == 1  # 67%: a real long intro
+
+
+def test_fillers_uzbek_russian_variants_and_phrases():
+    # issue #28
+    from app.services.rules import filler_cuts
+    said = ["Э", "эм", "hmm", "Eeee", "э-э", "ммм", "yani", "xosh", "haligi", "Yaʼni,", "XO‘SH", "anaqa", "mana", "ну",
+            "короче", "Как", "бы", "типа", "вот", "в", "общем,", "это", "самое", "salom"]
+    words = [w(x, k * 1.0, k * 1.0 + 0.5) for k, x in enumerate(said)]
+    ops = filler_cuts(words)
+    auto = [o.signals["word"] for o in ops if o.mode == "auto"]
+    proposed = [o.signals["word"] for o in ops if o.mode == "proposed"]
+    assert auto == ["э", "эм", "hmm", "eeee", "ээ", "ммм"]
+    assert proposed == ["yani", "xosh", "haligi", "ya'ni", "xo'sh", "anaqa", "mana", "ну", "короче", "как бы", "типа",
+                        "вот", "в общем", "это самое"]
+    phrase = next(o for o in ops if o.signals["word"] == "как бы")
+    assert (phrase.start, phrase.end) == (14.96, 16.54)  # both words, never into "короче" or "типа"
+    # real words stay: one-letter words, a lone "в" or "это"
+    assert filler_cuts([w(x, k, k + 0.5) for k, x in enumerate(["a", "а", "e", "в", "это", "salom"])]) == []
