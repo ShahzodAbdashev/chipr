@@ -87,7 +87,7 @@ The frontend "agents" (Sound, Speech, Tone, Cut, Animation, Music) are steps of 
 | Job | Choice | Notes |
 |---|---|---|
 | Transcription | ElevenLabs Scribe | Uzbek supported, keeps fillers, word timestamps. Compare with Deepgram Nova-3 on our own test set |
-| Planning, analysis, chat | Claude API `claude-sonnet-5-5` | Structured outputs for the plan |
+| Planning, analysis, chat | Claude API `claude-opus-5-5` (dev CLI: `opus`) | Structured outputs for the plan. Switched from Sonnet 2026-12-10 |
 | Chunk scoring, cheap checks | Claude API `claude-haiku-5-5` | |
 | Hard reasoning if needed | Claude API `claude-opus-5-5` | |
 | Screen understanding (optional) | Downsampled frames to Claude, or Gemini Flash video | Only for screen recordings |

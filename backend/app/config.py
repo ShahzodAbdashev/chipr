@@ -19,8 +19,8 @@ class Settings(BaseSettings):
     scribe_model: str = "scribe_v2"
     anthropic_api_key: str = ""
     llm_backend: str = "cli"  # "cli" Claude Code subscription (dev) · "api" Claude API (production) · "" off
-    llm_model: str = "claude-sonnet-5-5"
-    llm_model_cli: str = "sonnet"
+    llm_model: str = "claude-opus-5-5"
+    llm_model_cli: str = "opus"
 
     # Cut rules (see CLAUDE.md): long pause = 0.8 s+, keep 0.2 s padding each side.
     min_pause_s: float = 0.8
