@@ -303,7 +303,7 @@ async def test_startup_marks_crashed_jobs_failed(client):
         s.add_all([Project(id=ids["a"], filename="a.mp4", status="processing"),
                    Project(id=ids["b"], filename="b.mp4", status="uploaded"),
                    Project(id=ids["c"], filename="c.mp4", status="ready",
-                           renders={"draft": {"state": "rendering", "version": 1, "duration": 3.0},
+                           renders={"draft": {"state": "rendering", "version": 1, "duration": 3.0, "pct": 40},
                                     "export": {"state": "queued"}, "export_916": {"state": "ready", "version": 1}})])
         await s.commit()
     app = create_app(client.app.state.settings)
@@ -319,3 +319,54 @@ async def test_startup_marks_crashed_jobs_failed(client):
     assert ps["c"].renders["draft"] == {"state": "failed", "version": 1, "duration": 3.0, "error": msg}
     assert ps["c"].renders["export"] == {"state": "failed", "error": msg}
     assert ps["c"].renders["export_916"]["state"] == "ready"
+
+
+async def test_render_progress_is_saved_while_rendering(client, sample_video, monkeypatch):
+    """#36: the UI polls renders[which].pct; it is committed as the render goes, once per whole percent."""
+    from app import repo
+    from app.services import render as render_mod
+
+    with sample_video.open("rb") as f:
+        pid = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()["id"]
+    seen = []
+
+    async def fake(*args):
+        progress = args[-1]
+        for x in (0.0, 0.25, 0.257, 0.6, 1.0):
+            await progress(x)
+            async with client.app.state.sessionmaker() as s:  # what GET /projects/{id} sees meanwhile
+                seen.append((await repo.get_project(s, pid)).renders["export"].get("pct"))
+        return 3.0
+
+    monkeypatch.setattr(render_mod, "render", fake)
+    await client.post(f"/api/projects/{pid}/render/export")
+    assert seen == [0, 25, 25, 60, 100]
+    export = (await client.get(f"/api/projects/{pid}")).json()["renders"]["export"]
+    assert export["state"] == "ready" and "pct" not in export
+
+
+async def test_new_ops_follow_logged_decisions(client, sample_video):
+    """#39: users undid most pause cuts -> the next video only suggests them (earlier tests add a few decisions)."""
+    from sqlalchemy import delete
+
+    from app.db import DecisionLog
+    from app.services import calibration
+
+    with sample_video.open("rb") as f:
+        old = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()["id"]
+    sm = client.app.state.sessionmaker
+    async with sm() as s:
+        s.add_all(DecisionLog(project_id=old, op_id=f"x{i}", kind="cut", mode="auto", confidence=0.95,
+                              decision="undo" if i < 15 else "keep", signals={"rule": "pause"})
+                  for i in range(calibration.MIN_N))
+        await s.commit()
+    try:
+        with sample_video.open("rb") as f:
+            p = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()
+        p = (await client.get(f"/api/projects/{p['id']}")).json()
+        pauses = [o for o in p["ops"] if o["kind"] == "cut"]
+        assert pauses and all(o["mode"] == "proposed" and "only suggested: users undid" in o["why"] for o in pauses)
+    finally:  # the log is shared by the whole test session
+        async with sm() as s:
+            await s.execute(delete(DecisionLog).where(DecisionLog.op_id.like("x%")))
+            await s.commit()

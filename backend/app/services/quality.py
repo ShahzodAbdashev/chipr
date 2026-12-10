@@ -1,6 +1,16 @@
 """Sound agent decisions + quality scores. Pure: measurements in, filter chain and report out.
 
 Measure first, fix only what is wrong: full-strength denoise on a clean voice makes it sound robotic."""
+import math
+from itertools import pairwise
+
+
+def mmss(s: float) -> str:
+    return f"{int(s) // 60:02d}:{int(s) % 60:02d}"
+
+
+def _where(ranges: list) -> str:
+    return ", ".join(f"{mmss(a)}–{mmss(b)}" for a, b in ranges[:3]) + (" and more" if len(ranges) > 3 else "")
 
 
 def voice_chain(m: dict) -> tuple[list[str], list[str]]:
@@ -39,7 +49,7 @@ def audio_score(m: dict) -> tuple[int, list[str]]:
         issues.append("electrical hum (50 Hz)")
     if m.get("clipped"):
         score -= 20
-        issues.append("distorted, too-loud peaks" + (f" near {m['clip_at']}" if m.get("clip_at") else ""))
+        issues.append("distorted, too-loud peaks" + (f" at {_where(m['clips'])}" if m.get("clips") else ""))
     lufs = m.get("lufs")
     if lufs is not None and lufs < -30:
         score -= 10
@@ -47,8 +57,9 @@ def audio_score(m: dict) -> tuple[int, list[str]]:
     return max(0, score), issues
 
 
-def video_score(meta: dict, brightness: float | None) -> tuple[int, list[str]]:
+def video_score(meta: dict, picture: dict) -> tuple[int, list[str]]:
     score, issues = 100, []
+    brightness = picture.get("brightness")
     if min(meta["width"], meta["height"]) < 540:
         score -= 25
         issues.append(f"low resolution ({meta['width']}×{meta['height']})")
@@ -58,12 +69,58 @@ def video_score(meta: dict, brightness: float | None) -> tuple[int, list[str]]:
     elif brightness is not None and brightness > 200:
         score -= 10
         issues.append("picture is overexposed")
-    # ponytail: no blur / shaky-camera check yet; add with the face-detection step
+    elif picture.get("dark"):
+        score -= 10
+        issues.append(f"dark at {_where(picture['dark'])}")
+    blur = picture.get("blur")
+    if blur is not None and blur > 8:
+        score -= 20
+        issues.append("picture is out of focus or soft")
+    elif picture.get("blurry"):
+        score -= 10
+        issues.append(f"out of focus at {_where(picture['blurry'])}")
+    # ponytail: no shaky-camera or echo check; vidstabdetect / a reverb estimate when users ask for them
     return max(0, score), issues
 
 
-def quality_report(meta: dict, audio: dict | None, brightness: float | None) -> dict:
-    v, v_issues = video_score(meta, brightness)
+def suggestions(audio: dict | None, picture: dict) -> list[dict]:
+    """Concrete, timed next steps from the measurements: what to re-record or fix, and where."""
+    out = [{"at": a, "end": b, "text": f"Re-record {mmss(a)}–{mmss(b)}: the sound is distorted (too loud)"}
+           for a, b in (audio or {}).get("clips", [])[:5]]
+    out += [{"at": a, "end": b, "text": f"{mmss(a)}–{mmss(b)} is dark: brighten it, or add light when you re-record"}
+            for a, b in picture.get("dark", [])[:3]]
+    out += [{"at": a, "end": b, "text": f"{mmss(a)}–{mmss(b)} is out of focus: re-record it with the focus locked"}
+            for a, b in picture.get("blurry", [])[:3]]
+    return sorted(out, key=lambda x: x["at"])
+
+
+REELS_MAX, PART_S, LONG_S = 90, 600, 15 * 60
+
+
+def recommended_length(draft: float, raw: float, main: str, chapters: list[dict]) -> dict:
+    """Recommended length for the platform the report suggests, with the reason. A long lesson is split into
+    parts of about 10 min, at the chapter starts nearest to equal shares (source time, like the chapters)."""
+    if main == "reels" and draft > REELS_MAX:
+        return {"recommended": 60.0, "why": "Reels and Shorts work best under 60–90 s: post the highlight clips"}
+    if draft <= LONG_S:
+        return {"recommended": round(draft, 2), "why": "Fits one video at this length"}
+    n = math.ceil(draft / PART_S)
+    starts = sorted({c["at"] for c in chapters if 0 < c["at"] < raw})
+    edges = [0.0]
+    for k in range(1, n):
+        t = min(starts, key=lambda t: abs(t - raw * k / n), default=None)
+        if t is not None and t > edges[-1]:
+            edges.append(t)
+    edges.append(raw)
+    title = {c["at"]: c["title"] for c in chapters}
+    parts = [{"start": a, "end": b, "title": title.get(a, f"Part {i}")} for i, (a, b) in enumerate(pairwise(edges), 1)]
+    return {"recommended": round(draft / n, 2), "why": f"Long for one lesson: split it into {n} parts of about "
+            f"{round(draft / n / 60)} min" + ("" if len(parts) > 1 else " (add chapters to see where)"),
+            "parts": parts if len(parts) > 1 else []}
+
+
+def quality_report(meta: dict, audio: dict | None, picture: dict) -> dict:
+    v, v_issues = video_score(meta, picture)
     out: dict = {"video": {"score": v, "issues": v_issues}}
     if audio is not None:
         a, a_issues = audio_score(audio)

@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from fractions import Fraction
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app import repo
 from app.config import Settings
 from app.db import EditOp, JobEvent, Project
-from app.services import llm, media, overlays, planner, quality, render, rules, scribe, timeline
+from app.services import calibration, llm, media, overlays, planner, quality, render, rules, scribe, timeline
 from app.services.rules import Op
 
 log = logging.getLogger(__name__)
@@ -56,7 +57,7 @@ async def recover(sm: async_sessionmaker[AsyncSession]) -> None:
             if p.status in ("uploaded", "processing"):
                 p.status = "failed"
                 s.add(JobEvent(project_id=p.id, step="orchestrator", status="failed", pct=100, message=RESTARTED))
-            stuck = {k: {**v, "state": "failed", "error": RENDER_RESTARTED}
+            stuck = {k: {**{a: b for a, b in v.items() if a != "pct"}, "state": "failed", "error": RENDER_RESTARTED}
                      for k, v in (p.renders or {}).items() if v.get("state") in ("queued", "rendering")}
             if stuck:
                 p.renders = {**p.renders, **stuck}
@@ -166,7 +167,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
 
             # 5a · rule cuts
             await emit("cut", "working", 20, "Watching the picture for movement")
-            motion, brightness = await media.visual_signals(d / "proxy.mp4")
+            motion, picture = await media.visual_signals(d / "proxy.mp4")
             await emit("cut", "working", 35, "Finding your face for zooms and 9:16")
             try:
                 faces = await media.face_track(d / "proxy.mp4")
@@ -216,20 +217,30 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                               0.9, "auto", "captions", {}, {"words": len(words)}))
             await emit("music", "skipped", 100, "Not built yet")
 
+            calib = await calibration.load(s)  # confidences and modes from past keep/undo decisions (#39)
+            ops = [calibration.adjust(op, calib) for op in ops]
             for i, op in enumerate(ops, 1):
                 s.add(EditOp(project_id=project_id, op_id=f"op{i}", agent=op.agent, kind=op.kind,
                              start=round(op.start, 3), end=round(op.end, 3), params=op.params, why=op.why,
                              confidence=op.confidence, mode=op.mode, signals=op.signals))
             p.report = {**ai_report, "summary": summary, "notes": notes, "degraded": degraded,
-                        "quality": quality.quality_report(meta, audio_m, brightness)}
+                        "quality": quality.quality_report(meta, audio_m, picture),
+                        "suggestions": quality.suggestions(audio_m, picture) + ai_report.get("suggestions", [])}
             await s.commit()
             s.expire(p, ["ops"])
             p = await repo.get_project(s, project_id)
             assert p is not None
 
             # 6 · Draft 1
-            await emit("draft", "working", 50, f"{len(ops)} edits · rendering Draft 1")
-            await render_project(s, p, settings, "draft")
+            await emit("draft", "working", 0, f"{len(ops)} edits · rendering Draft 1")
+            shown = [0]
+
+            async def draft_pct(pct: int) -> None:  # the progress screen follows the render, every 10 %
+                if pct // 10 > shown[0] and pct < 100:
+                    shown[0] = pct // 10
+                    await emit("draft", "working", pct, f"Rendering Draft 1 · {pct}%")
+
+            await render_project(s, p, settings, "draft", draft_pct)
             if (p.renders or {}).get("draft", {}).get("state") == "failed":
                 raise RuntimeError("Draft 1 render failed")  # details were logged by render_project
             p.status = "ready"
@@ -243,17 +254,29 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
             await emit("orchestrator", "failed", 100, user_msg)
 
 
-async def render_project(s: AsyncSession, p: Project, settings: Settings, which: str) -> None:
+async def render_project(s: AsyncSession, p: Project, settings: Settings, which: str,
+                         on_pct: Callable[[int], Awaitable[None]] | None = None) -> None:
     """Render the current ops (with the user's decisions) to draft.mp4, export.mp4 or export_916.mp4.
-    State lives in p.renders."""
+    State lives in p.renders, with pct (0-100) committed whenever it grows by a whole percent."""
     src, out, max_h, crf, aspect = RENDERS[which]
     d = project_dir(settings, p.id)
     lock = _locks.setdefault(p.id, asyncio.Lock())
     async with lock:
         prev = (p.renders or {}).get(which, {})
         version = int(prev.get("version", 0)) + 1
-        p.renders = {**(p.renders or {}), which: {**prev, "state": "rendering"}}
+        p.renders = {**(p.renders or {}), which: {**prev, "state": "rendering", "pct": 0}}
         await s.commit()
+        last = 0
+
+        async def progress(x: float) -> None:
+            nonlocal last
+            if (pct := int(x * 100)) > last:
+                last = pct
+                p.renders = {**(p.renders or {}), which: {**(p.renders or {})[which], "pct": pct}}
+                await s.commit()
+                if on_pct:
+                    await on_pct(pct)
+
         try:
             assert p.meta is not None and p.duration is not None
             fps = frame_rate(p.meta)
@@ -264,11 +287,13 @@ async def render_project(s: AsyncSession, p: Project, settings: Settings, which:
                 audio = d / "missing"
             dur = await render.render(tl, load_words(d), d / src, audio if audio.is_file() else None, d / out,
                                       p.meta["width"], p.meta["height"], fps, settings.fonts_dir, max_h, crf,
-                                      load_faces(d), aspect)
+                                      load_faces(d), aspect, progress)
             state = {"state": "ready", "version": version, "duration": round(dur, 2), "file": out}
             if which == "draft":
                 report = dict(p.report or {})
-                report["length"] = {"raw": round(p.duration, 2), "draft": round(dur, 2), "saved": round(p.duration - dur, 2)}
+                report["length"] = {"raw": round(p.duration, 2), "draft": round(dur, 2), "saved": round(p.duration - dur, 2),
+                                    **quality.recommended_length(dur, p.duration, (report.get("format") or {}).get("main", ""),
+                                                                 report.get("chapters", []))}
                 p.report = report
         except Exception:  # keep the previous file and tell the user; details in the log
             log.exception("render %s failed for %s", which, p.id)

@@ -57,6 +57,7 @@ function LiveEditor({ id }: { id: string }) {
   const [sel, setSel] = useState('')
   const [dirty, setDirty] = useState(false)
   const [rendering, setRendering] = useState(false)
+  const [renderPct, setRenderPct] = useState(0)
   const [renderError, setRenderError] = useState('')
   const vid = useRef<HTMLVideoElement>(null)
 
@@ -100,10 +101,11 @@ function LiveEditor({ id }: { id: string }) {
   }
   const rerender = async () => {
     setRendering(true)
+    setRenderPct(0)
     setRenderError('')
     try {
       await startRender(id, 'draft')
-      const p = await waitRender(id, 'draft')
+      const p = await waitRender(id, 'draft', setRenderPct)
       setProject(projectPatch(p))
       if (p.renders?.draft?.state === 'failed') throw new Error(p.renders.draft.error ?? 'Render failed')
       await load()
@@ -248,8 +250,8 @@ function LiveEditor({ id }: { id: string }) {
         <div className="ed-timeline__bar">
           <span className="ed-subtle ed-12">Click a clip to select it and jump there · faded clips are not in the video</span>
           <div className="ed-tools">
-            <span className="ed-subtle ed-12">{saveError ? <span className="error" role="alert">{saveError}</span> : rendering ? 'Rendering the new draft…' : renderError ? `Render failed · ${renderError}` : stale ? 'Your changes are not in the video yet' : `Draft ${project.draft?.version ?? 1} · ${mmss(tl.duration)}`}</span>
-            <button className="btn btn--sm btn--primary" disabled={!stale || rendering} onClick={rerender}>{rendering ? 'Rendering…' : 'Update draft'}</button>
+            <span className="ed-subtle ed-12">{saveError ? <span className="error" role="alert">{saveError}</span> : rendering ? `Rendering the new draft… ${renderPct}%` : renderError ? `Render failed · ${renderError}` : stale ? 'Your changes are not in the video yet' : `Draft ${project.draft?.version ?? 1} · ${mmss(tl.duration)}`}</span>
+            <button className="btn btn--sm btn--primary" disabled={!stale || rendering} onClick={rerender}>{rendering ? `Rendering… ${renderPct}%` : 'Update draft'}</button>
           </div>
         </div>
         <div className="ed-timeline__scroll">

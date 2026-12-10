@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { decideOp, exportSize, fileStem, getProject, media, mmss, projectPatch, retryProject, toEdit, waitRender, type ApiOp, type ApiProject } from './api'
+import { decideOp, exportSize, fileStem, getProject, media, mmss, projectPatch, retryProject, span, toEdit, waitRender, type ApiOp, type ApiProject } from './api'
 
 const op = (o: Partial<ApiOp>): ApiOp => ({
   op_id: 'op1', agent: 'cut', kind: 'cut', start: 0, end: 1, why: 'Long pause (1.0 s)', params: {},
@@ -133,9 +133,9 @@ describe('server calls', () => {
 
   it('waitRender stops on failed and gives up after the timeout', async () => {
     stubFetch([200, { renders: { draft: { state: 'rendering' } } }], [200, { renders: { draft: { state: 'failed', error: 'x' } } }])
-    expect((await waitRender('abc', 'draft', 1)).renders?.draft?.state).toBe('failed')
+    expect((await waitRender('abc', 'draft', undefined, 1)).renders?.draft?.state).toBe('failed')
     stubFetch([200, { renders: { draft: { state: 'rendering' } } }])
-    await expect(waitRender('abc', 'draft', 1, 20)).rejects.toThrow(/too long/)
+    await expect(waitRender('abc', 'draft', undefined, 1, 20)).rejects.toThrow(/too long/)
   })
 
   it('waitRender keeps polling while the server is down (crash, restart) and shows its message after', async () => {
@@ -144,6 +144,26 @@ describe('server calls', () => {
       if (++n < 3) throw new TypeError('Failed to fetch')
       return new Response(JSON.stringify({ renders: { draft: { state: 'failed', error: 'The server restarted during the render.' } } }))
     })
-    expect((await waitRender('abc', 'draft', 1)).renders?.draft?.error).toMatch(/restarted/)
+    expect((await waitRender('abc', 'draft', undefined, 1)).renders?.draft?.error).toMatch(/restarted/)
+  })
+
+  it('waitRender passes on the real progress and waits as long as it moves', async () => {
+    let n = 0
+    vi.stubGlobal('fetch', async () => {
+      n++
+      await new Promise((r) => setTimeout(r, 15))
+      const draft = n < 5 ? { state: 'rendering', pct: n * 20 } : { state: 'ready', version: 2 }
+      return new Response(JSON.stringify({ renders: { draft } }))
+    })
+    const seen: number[] = []
+    // each poll takes longer than the 10 ms timeout, but the progress moved every time
+    expect((await waitRender('abc', 'draft', (p) => seen.push(p), 1, 10)).renders?.draft?.state).toBe('ready')
+    expect(seen).toEqual([20, 40, 60, 80])
+  })
+
+  it('span shows a time range, or one time', () => {
+    expect(span(130, 160)).toBe('02:10–02:40')
+    expect(span(5, null)).toBe('00:05')
+    expect(span(5.2, 5.8)).toBe('00:05')
   })
 })

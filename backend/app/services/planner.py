@@ -57,9 +57,11 @@ Answer ONLY JSON:
   "title": "<suggested title, video language>", "description": "<2-3 sentences, video language>",
   "chapters": [{{"at": <word>, "title": "<video language>"}}],
   "format": {{"main": "youtube|reels|both", "why": "<short>", "clips": [{{"from": <word>, "to": <word>, "why": "<short>"}}]}},
-  "suggestions": [{{"at": <word or null>, "text": "<short, concrete next step>"}}],
+  "suggestions": [{{"from": <word or null>, "to": <word or null>, "text": "<short, concrete next step>"}}],
   "edits": [{{"kind": "<template>", "from": <word>, "to": <word>, "params": {{}}, "why": "<short>", "confidence": 0-1}}]}}
-chapters only if the video is longer than 3 minutes; clips (30-60 s, self-contained) only for reels/both.
+chapters only if the video is longer than 3 minutes; clips (30-60 s, self-contained highlights) for reels/both, and
+for any video longer than 10 minutes. Suggestions are concrete and point at the words they are about (from..to), e.g.
+re-record an unclear explanation, show the code that is only talked about; whole-video ones have null.
 
 Duration: {duration:.1f} s
 NOTES from cleanup: {notes}
@@ -256,8 +258,17 @@ def report(answer: dict, words: list[dict]) -> dict:
         "description": str(answer.get("description", ""))[:600],
         "chapters": [{"at": t, "title": str(c.get("title", ""))[:80]} for c in lst("chapters") if (t := at(c.get("at"))) is not None],
         "format": {"main": str(fmt.get("main", ""))[:10], "why": times(str(fmt.get("why", "")), words)[:300], "clips": clips},
-        "suggestions": [{"at": at(s.get("at")), "text": times(str(s.get("text", "")), words)[:300]} for s in lst("suggestions") if s.get("text")],
+        "suggestions": [suggestion(x, words) for x in lst("suggestions") if x.get("text")],
     }
+
+
+def suggestion(x: dict, words: list[dict]) -> dict:
+    """{"at", "end", "text"}: the time range (source seconds) the UI seeks to, or None for the whole video."""
+    i = _idx(x.get("from", x.get("at")), len(words))
+    j = _idx(x.get("to"), len(words))
+    j = j if i is not None and j is not None and j >= i else i
+    return {"at": None if i is None else round(words[i]["start"], 2), "end": None if j is None else round(words[j]["end"], 2),
+            "text": times(str(x.get("text", "")), words)[:300]}
 
 
 def _conf(e: dict) -> float:

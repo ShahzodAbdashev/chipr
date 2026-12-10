@@ -70,6 +70,13 @@ async def test_measure_finds_clipping(tmp_path):
     a = gen_audio(tmp_path / "clip.wav", "clip(3*sin(2*PI*220*t)\\,-1\\,1)")
     m = await media.measure_audio(a, [])
     assert m["clipped"] is True and "adeclip" in quality.voice_chain(m)[0]
+    assert m["clips"] == [[0.0, 4.0]]  # where: the report suggests re-recording it
+
+
+async def test_clips_found_only_where_the_sound_clips(tmp_path):
+    a = gen_audio(tmp_path / "clip2.wav", "if(between(t\\,3\\,5)\\,clip(3*sin(2*PI*220*t)\\,-1\\,1)\\,0.3*sin(2*PI*220*t))", 8)
+    m = await media.measure_audio(a, [])
+    assert m["clipped"] is True and m["clips"] == [[3.0, 5.0]]
 
 
 async def test_filter_audio_keeps_length(tmp_path):
@@ -80,8 +87,42 @@ async def test_filter_audio_keeps_length(tmp_path):
 
 
 async def test_visual_signals(tmp_path):
-    motion, brightness = await media.visual_signals(gen_video(tmp_path / "v.mp4"))
-    assert len(motion) == 4 and brightness is not None and 0 < brightness < 255
+    motion, pic = await media.visual_signals(gen_video(tmp_path / "v.mp4"))
+    assert len(motion) == 4 and pic["brightness"] is not None and 0 < pic["brightness"] < 255
+    assert pic["blur"] < media.BLUR and pic["blurry"] == [] and pic["dark"] == []
+
+
+def gen_soft_dark_video(src: Path) -> Path:
+    """0-4 s out of focus, 4-8 s dark."""
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=8",
+                    "-vf", "gblur=sigma=6:enable='between(t,0,4)',eq=brightness=-0.6:enable='gte(t,4)'",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src)], check=True)
+    return src
+
+
+async def test_visual_signals_find_blurry_and_dark_stretches(tmp_path):
+    _, pic = await media.visual_signals(gen_soft_dark_video(tmp_path / "soft.mp4"))
+    assert pic["blurry"] == [[0.0, 4.0]] and pic["dark"] == [[4.0, 8.0]]
+
+
+def test_runs_bridge_short_gaps_and_drop_short_stretches():
+    f, t = False, True
+    assert media.runs([t, t, f, t, f, f, f, t, t]) == [[0.0, 4.0]]
+    assert media.runs([t, t, f, t, f, f, f, t, t], min_s=1, gap=0) == [[0.0, 2.0], [3.0, 4.0], [7.0, 9.0]]
+
+
+async def test_render_reports_progress_in_order_up_to_done(tmp_path):
+    video = gen_video(tmp_path / "v.mp4", 6)
+    audio = gen_audio(tmp_path / "a.wav", "0.3*sin(2*PI*220*t)", 6)
+    tl = timeline.build([op("cut", 1, 2), op("cut", 3, 3.5)], 6)
+    seen: list[float] = []
+
+    async def progress(x: float) -> None:
+        seen.append(x)
+
+    await render.render(tl, [], video, audio, tmp_path / "out.mp4", 320, 180, "25", FONTS, progress=progress)
+    assert seen == sorted(seen) and seen[0] == 0.0 and seen[-1] == pytest.approx(1.0, abs=0.02)
+    assert seen[3] == pytest.approx(render.PIECES_SHARE)  # 3 pieces done, then the final pass
 
 
 @pytest.mark.parametrize(("name", "speech", "pause"), [

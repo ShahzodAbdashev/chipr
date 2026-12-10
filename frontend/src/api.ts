@@ -9,15 +9,15 @@ export interface ApiOp {
   op_id: string; agent: string; kind: string; start: number; end: number
   why: string; params: P; confidence: number; mode: 'auto' | 'proposed'; decision: 'keep' | 'undo' | null
 }
-export interface RenderState { state: 'queued' | 'rendering' | 'ready' | 'failed'; version?: number; duration?: number; error?: string }
+export interface RenderState { state: 'queued' | 'rendering' | 'ready' | 'failed'; version?: number; duration?: number; error?: string; pct?: number }
 export interface Report {
   summary?: string; degraded?: string[]; topic?: string; title?: string; description?: string
   chapters?: { at: number; title: string }[]
   format?: { main: string; why: string; clips: { start: number; end: number; why: string }[] }
-  suggestions?: { at: number | null; text: string }[]
+  suggestions?: { at: number | null; end?: number | null; text: string }[]
   notes?: { t: number; type: string; text: string }[]
   quality?: { overall: number; audio?: { score: number; issues: string[] }; video: { score: number; issues: string[] } }
-  length?: { raw: number; draft: number; saved: number }
+  length?: { raw: number; draft: number; saved: number; recommended?: number; why?: string; parts?: { start: number; end: number; title: string }[] }
 }
 export interface ApiProject {
   id: string; filename: string; status: string; duration: number | null
@@ -82,8 +82,10 @@ export async function startRender(id: string, which: Which): Promise<void> {
 }
 
 // Poll until the render is no longer queued/rendering. Returns the finished project (state ready or failed).
-export async function waitRender(id: string, which: Which, ms = 1500, timeoutMs = 15 * 60_000): Promise<ApiProject> {
-  const until = Date.now() + timeoutMs
+// onPct gets the server's progress (0-100); the timeout counts from the last time it moved, so long exports finish.
+export async function waitRender(id: string, which: Which, onPct?: (pct: number) => void, ms = 1500, timeoutMs = 15 * 60_000): Promise<ApiProject> {
+  let until = Date.now() + timeoutMs
+  let last = -1
   for (;;) {
     if (Date.now() > until) throw new Error('The render is taking too long. Try again, or reload the page.')
     await new Promise((r) => setTimeout(r, ms))
@@ -94,8 +96,14 @@ export async function waitRender(id: string, which: Which, ms = 1500, timeoutMs 
       if (e instanceof TypeError) continue // server down (crash, restart): keep asking until it is back or the timeout
       throw e
     }
-    const st = p.renders?.[which]?.state
-    if (st === 'ready' || st === 'failed') return p
+    const r = p.renders?.[which]
+    if (r?.state === 'ready' || r?.state === 'failed') return p
+    const pct = r?.pct ?? 0
+    if (pct > last) {
+      last = pct
+      until = Date.now() + timeoutMs
+      onPct?.(pct)
+    }
   }
 }
 
@@ -121,6 +129,8 @@ export function exportSize(src: { width: number; height: number }, tall: boolean
 }
 
 export const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+// "02:10–02:40", or "02:10" when there is no (longer) end
+export const span = (a: number, b?: number | null) => mmss(a) + (b != null && Math.floor(b) > Math.floor(a) ? `–${mmss(b)}` : '')
 
 const list = (v: P[string]) => (Array.isArray(v) ? v.join(' · ') : '')
 const LABEL: Record<string, (o: ApiOp) => string> = {
