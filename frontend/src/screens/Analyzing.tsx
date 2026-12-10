@@ -141,7 +141,7 @@ export default function Analyzing() {
   if (isLive && failed) return (
     <div className="an">
       <header className="an-header">
-        <div className="an-header__left"><Logo /><span className="an-header__brand">AI Studio</span><span className="an-header__muted">· {project.fileName}</span></div>
+        <div className="an-header__left"><Logo /><span className="an-header__brand">AI Studio</span><span className="an-header__muted" title={project.fileName}>· {project.fileName}</span></div>
         <span className="an-header__muted">Failed</span>
       </header>
       <main className="an-main an-failed" role="alert">
@@ -166,7 +166,7 @@ export default function Analyzing() {
         <div className="an-header__left">
           <Logo />
           <span className="an-header__brand">AI Studio</span>
-          <span className="an-header__muted">· {project.fileName}</span>
+          <span className="an-header__muted" title={project.fileName}>· {project.fileName}</span>
         </div>
         <span className="an-header__muted">{allDone ? 'Ready' : isLive ? 'Working…' : `About ${Math.max(1, Math.ceil(((TOTAL - t) / TOTAL) * 2))} min left`}</span>
       </header>
