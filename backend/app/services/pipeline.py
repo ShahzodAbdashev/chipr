@@ -8,7 +8,9 @@ import hashlib
 import json
 import logging
 import re
+import shutil
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
 
@@ -27,12 +29,18 @@ OVERLAY_KINDS = frozenset(overlays.TEMPLATES)
 RENDERS = {"draft": ("proxy.mp4", "draft.mp4", 720, 26, None), "export": ("source", "export.mp4", 1080, 20, None),
            "export_916": ("source", "export_916.mp4", 1920, 20, 9 / 16)}
 _locks: dict[str, asyncio.Lock] = {}  # ponytail: in-process lock; a job queue owns this once workers are separate
+# ponytail: in-process job limit, jobs live only in this process (recover() fails them after a restart). Upgrade path
+# (#42): a durable queue (arq on Redis, or Hatchet/Temporal) with N worker processes, job state in Postgres, a
+# Postgres advisory lock per project instead of _locks; recover() then only re-queues instead of failing.
+_slots: asyncio.Semaphore | None = None
+QUEUED = "Waiting in line: other videos are being edited. Yours starts soon."
 PROJECT_ID = re.compile(r"[0-9a-f]{32}")  # uuid4().hex
 BAD_FILE = "This file could not be read as a video. Try another file."
 FAILED = "Something went wrong while editing this video. Press Retry."
 RESTARTED = "The server restarted while this video was being analyzed. Press Retry."
 RENDER_FAILED = "The render failed. Press Update draft again."
 RENDER_RESTARTED = "The server restarted during the render. Press Update draft again."
+RUNNING = ("uploaded", "processing")
 
 
 def project_dir(settings: Settings, project_id: str) -> Path:
@@ -64,6 +72,43 @@ async def recover(sm: async_sessionmaker[AsyncSession]) -> None:
         await s.commit()
 
 
+def job_slots(settings: Settings) -> asyncio.Semaphore:
+    """At most settings.max_jobs pipeline runs + renders at once in this process; the rest wait."""
+    global _slots
+    if _slots is None:
+        _slots = asyncio.Semaphore(settings.max_jobs)
+    return _slots
+
+
+def is_busy(p: Project) -> bool:
+    """Analyzing, or a render queued/running: files are being written."""
+    return p.status in RUNNING or any(v.get("state") in ("queued", "rendering") for v in (p.renders or {}).values())
+
+
+async def delete_project(s: AsyncSession, settings: Settings, p: Project) -> None:
+    """Files and rows go. decision_log stays (training data: op kinds, confidences, keep/undo; no files, no
+    transcript) with a project_id that no longer points anywhere."""
+    await asyncio.to_thread(shutil.rmtree, project_dir(settings, p.id), True)
+    await s.delete(p)
+    await s.commit()
+
+
+async def cleanup_old(sm: async_sessionmaker[AsyncSession], settings: Settings) -> int:
+    """Retention: delete projects older than settings.retention_days, never one that is still working."""
+    if settings.retention_days <= 0:
+        return 0
+    cutoff = datetime.now(UTC) - timedelta(days=settings.retention_days)
+    n = 0
+    async with sm() as s:
+        for p in (await s.execute(select(Project).where(Project.created_at < cutoff))).scalars().all():
+            if not is_busy(p):
+                await delete_project(s, settings, p)
+                n += 1
+    if n:
+        log.info("retention: deleted %d projects older than %d days", n, settings.retention_days)
+    return n
+
+
 def seed_transcript(settings: Settings, source: Path) -> Path | None:
     seeds = settings.data_dir / "seeds"
     if not seeds.is_dir():
@@ -87,7 +132,15 @@ def load_faces(d: Path) -> list:
 
 
 async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: Settings) -> None:
-    # ponytail: runs in-process as a background task; move to Temporal/Hatchet when jobs must survive restarts
+    slots = job_slots(settings)
+    if slots.locked():
+        async with sm() as s:
+            await repo.add_event(s, project_id, "orchestrator", "working", 0, QUEUED)
+    async with slots:
+        await _run_pipeline(project_id, sm, settings)
+
+
+async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], settings: Settings) -> None:
     d = project_dir(settings, project_id)
     async with sm() as s:
         p = await repo.get_project(s, project_id)
@@ -125,6 +178,8 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
             ops: list[Op] = []
             audio_m: dict | None = None
             degraded: list[str] = []  # steps that failed: the draft is rule cuts only there, and the user is told
+            spend: dict[str, list[dict]] = {"cleanup": [], "enhance": []}  # Claude usage per step (#44)
+            scribe_s = 0.0
             if not meta["has_audio"]:
                 for step in ("speech", "sound", "tone"):
                     await emit(step, "skipped", 100, "Video has no sound")
@@ -134,6 +189,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                     await emit("speech", "working", 20, "Writing the transcript")
                     try:
                         t = await scribe.transcribe(d / "audio16k.wav", settings.elevenlabs_api_key, settings.scribe_model)
+                        scribe_s = dur  # billed per audio second
                         (d / "transcript.json").write_text(json.dumps(t, ensure_ascii=False))
                         words, events = t["words"], t.get("events", [])
                         await emit("speech", "done", 100, f"{len(words)} words · {t['language'] or '?'}")
@@ -141,7 +197,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                         log.exception("scribe failed")
                         await emit("speech", "failed", 100, f"Transcript failed: {type(e).__name__}")
                         degraded.append("transcript")
-                elif (seed := seed_transcript(settings, d / "source")) is not None:
+                elif (seed := await asyncio.to_thread(seed_transcript, settings, d / "source")) is not None:
                     # development without Scribe: a known video (scripts/make_seed.py) brings its own transcript
                     (d / "transcript.json").write_text(seed.read_text())
                     t = json.loads(seed.read_text())
@@ -187,7 +243,8 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
             if words and settings.llm_backend:
                 await emit("cut", "working", 60, "AI cleanup: restarts, repeats, mistakes, forgotten points")
                 try:
-                    ans = await llm.ask_json(planner.cleanup_prompt(words, motion, cuts, dur), settings)
+                    ans = await llm.ask_json(planner.cleanup_prompt(words, motion, cuts, dur), settings,
+                                             usage=spend["cleanup"])
                     cuts = planner.apply_verdicts(ans, cuts)
                     ai = planner.cleanup_ops(ans, words, dur)
                     notes = planner.cleanup_notes(ans, words)
@@ -200,7 +257,8 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                     degraded.append("AI cleanup")
                 await emit("animation", "working", 40, "AI: picking moments to explain visually, writing the report")
                 try:
-                    ans = await llm.ask_json(planner.enhance_prompt(words, cuts, notes, dur), settings)
+                    ans = await llm.ask_json(planner.enhance_prompt(words, cuts, notes, dur), settings,
+                                             usage=spend["enhance"])
                     anims = planner.enhance_ops(ans, words, cuts, dur)
                     ai_report = planner.report(ans, words)
                     cuts += anims
@@ -224,6 +282,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                              start=round(op.start, 3), end=round(op.end, 3), params=op.params, why=op.why,
                              confidence=op.confidence, mode=op.mode, signals=op.signals))
             p.report = {**ai_report, "summary": summary, "notes": notes, "degraded": degraded,
+                        "cost": cost_report(spend, scribe_s, settings),
                         "quality": quality.quality_report(meta, audio_m, picture),
                         "suggestions": quality.suggestions(audio_m, picture) + ai_report.get("suggestions", [])}
             await s.commit()
@@ -252,6 +311,15 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
             p.status = "failed"
             await s.commit()
             await emit("orchestrator", "failed", 100, user_msg)
+
+
+def cost_report(spend: dict[str, list[dict]], scribe_s: float, settings: Settings) -> dict:
+    """What this run cost: Claude tokens per step, Scribe audio seconds, USD estimate from config prices."""
+    steps: dict[str, dict] = {k: v[-1] for k, v in spend.items() if v}  # one Claude call per step
+    if scribe_s:
+        steps["speech"] = {"model": settings.scribe_model, "audio_s": round(scribe_s, 1),
+                           "usd": round(scribe_s / 3600 * settings.scribe_usd_per_hour, 4)}
+    return {"steps": steps, "usd": round(sum(x["usd"] for x in steps.values()), 4)}
 
 
 async def render_project(s: AsyncSession, p: Project, settings: Settings, which: str,
@@ -303,7 +371,7 @@ async def render_project(s: AsyncSession, p: Project, settings: Settings, which:
 
 
 async def rerender(project_id: str, sm: async_sessionmaker[AsyncSession], settings: Settings, which: str) -> None:
-    async with sm() as s:
+    async with job_slots(settings), sm() as s:  # renders[which].state stays "queued" while it waits
         p = await repo.get_project(s, project_id)
         if p is not None:
             await render_project(s, p, settings, which)

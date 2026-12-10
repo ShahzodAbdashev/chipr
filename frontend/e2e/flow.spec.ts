@@ -98,6 +98,7 @@ test('upload → analyze → review → update draft → report → export', asy
   await expect(video).toHaveAttribute('src', /proxy\.mp4$/)
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 30_000 }).toBeGreaterThan(3.5)
   await page.getByRole('button', { name: 'After' }).click()
+  await expect(page.getByText('AI cost · $0.00')).toBeVisible() // no Scribe/Claude in e2e (#44)
   await page.screenshot({ path: 'e2e/.shots/report.png' })
 
   // Pro mode: the same project on a timeline, in draft time
@@ -148,18 +149,30 @@ test('upload → analyze → review → update draft → report → export', asy
   await expect(page.getByRole('button', { name: /^Reels \/ Shorts/ })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('button', { name: /^Reels \/ Shorts/ })).toContainText('202×360')
   await expect(page.getByRole('button', { name: /Export for Reels/ })).toBeEnabled()
+
+  // Delete my video (#43): inline confirm, then the files are gone and the link no longer opens the project
+  const projectUrl = page.url().replace('/export', '/draft')
+  await page.getByRole('button', { name: 'Delete video' }).click()
+  const confirm = page.getByRole('group', { name: 'Confirm delete' })
+  await confirm.getByRole('button', { name: 'Cancel' }).click()
+  await expect(confirm).toHaveCount(0)
+  await page.getByRole('button', { name: 'Delete video' }).click()
+  await expect(confirm).toContainText('cannot be undone')
+  await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByRole('alert')).toContainText('deleted')
+  expect((await page.request.get(res.url())).status()).toBe(404) // the export file is gone
+  await page.goto(projectUrl)
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByRole('alert')).toContainText('does not exist')
 })
 
-test('a broken upload ends on an error panel with Retry and Upload another (#19)', async ({ page }) => {
+test('a file that is not a video is refused at upload with a plain message (#41)', async ({ page }) => {
   mkdirSync('e2e/.tmp', { recursive: true })
   writeFileSync('e2e/.tmp/broken.mp4', 'not a video')
   await page.goto('/')
   await page.locator('input[type=file]').setInputFiles('e2e/.tmp/broken.mp4')
-  await expect(page.getByRole('heading', { name: 'We could not finish this video' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible()
-  await page.reload() // still the same failed project, not the demo
-  await expect(page.getByRole('heading', { name: 'We could not finish this video' })).toBeVisible()
-  await page.getByRole('button', { name: 'Upload another video' }).click()
+  await expect(page.getByRole('alert')).toContainText('This file could not be read as a video')
   await expect(page).toHaveURL(/\/$/)
 })
 
