@@ -16,8 +16,8 @@ from starlette.datastructures import UploadFile as StarletteUpload
 
 from app import repo
 from app.config import Settings
-from app.db import DecisionLog, Project, get_session
-from app.schemas import OpRead, OpUpdate, ProjectRead
+from app.db import DecisionLog, EditOp, Project, get_session
+from app.schemas import OpRead, OpUpdate, ProjectRead, WordsUpdate
 from app.services import media, overlays, pipeline, timeline
 
 
@@ -139,16 +139,106 @@ async def retry(project_id: str, request: Request, bg: BackgroundTasks, s: Sessi
 
 
 @router.patch("/{project_id}/ops/{op_id}", response_model=OpRead)
-async def decide(project_id: str, op_id: str, body: OpUpdate, s: Session):
+async def decide(project_id: str, op_id: str, body: OpUpdate, s: Session, cfg: Cfg):
+    """Keep/undo an edit, or change it (start/end in source seconds, template params): a changed edit is kept."""
+    if not body.model_fields_set:
+        raise HTTPException(422, "Nothing to change")
     op = await repo.get_op(s, project_id, op_id)
     if op is None:
         raise HTTPException(404, "Edit not found")
-    op.decision = body.decision
-    # every decision is logged with the signals behind the op: training data for later tuning
+    if body.start is None and body.end is None and body.params is None:
+        op.decision = body.decision
+        # every decision is logged with the signals behind the op: training data for later tuning
+        s.add(DecisionLog(project_id=project_id, op_id=op_id, kind=op.kind, mode=op.mode, confidence=op.confidence,
+                          decision=body.decision, signals=op.signals))
+        await s.commit()
+        return op
+    p = await s.get(Project, project_id)
+    if p is None or p.duration is None:
+        raise HTTPException(409, "The video is still being analyzed")
+    before = {"start": op.start, "end": op.end, "params": op.params}
+    start, end = _new_range(op, body, p.duration, pipeline.transcript_words(pipeline.project_dir(cfg, project_id)))
+    params = op.params if body.params is None else _new_params(op.kind, op.params, body.params)
+    op.start, op.end, op.params, op.decision = start, end, params, "keep"
+    op.signals = {**op.signals, "original": op.signals.get("original", before), "edited": True}  # JSON column: reassign
     s.add(DecisionLog(project_id=project_id, op_id=op_id, kind=op.kind, mode=op.mode, confidence=op.confidence,
-                      decision=body.decision, signals=op.signals))
+                      decision="change", signals={**op.signals, "before": before,
+                                                  "after": {"start": start, "end": end, "params": params}}))
     await s.commit()
     return op
+
+
+def _snap(t: float, words: list[dict]) -> float:
+    """A time inside a word moves to that word's nearest edge."""
+    for w in words:
+        if w["start"] < t < w["end"]:
+            return w["start"] if t - w["start"] <= w["end"] - t else w["end"]
+    return t
+
+
+def _new_range(op: EditOp, body: OpUpdate, duration: float, words: list[dict]) -> tuple[float, float]:
+    start = op.start if body.start is None else body.start
+    end = op.end if body.end is None else body.end
+    if not 0 <= start < end <= duration:
+        raise HTTPException(422, f"The start must be before the end, both between 0 and {duration:.2f} s")
+    if op.kind == "cut" or op.signals.get("rule") in ("pause", "filler", "filler_word", "event", "motion"):
+        a, b = _snap(start, words), _snap(end, words)
+        if a >= b:  # both inside one word: cut the whole word
+            a, b = next((w["start"], w["end"]) for w in words if w["start"] < start < w["end"])
+        start, end = a, b
+    if op.kind in overlays.TEMPLATES:  # clamped, not refused: an animation's length stays in its template's limits
+        t = overlays.TEMPLATES[op.kind]
+        n = min(t.max_s, max(t.min_s, end - start), duration)
+        start = min(start, duration - n)
+        end = start + n
+    return round(start, 3), round(end, 3)
+
+
+def _new_params(kind: str, old: dict, new: dict) -> dict:
+    """Merged into the old params; every slot checked against the template, nothing shortened silently."""
+    t = overlays.TEMPLATES.get(kind)
+    if t is None:
+        raise HTTPException(422, "This edit has no text to change")
+    if unknown := set(new) - set(t.slots):
+        raise HTTPException(422, f"Unknown field: {', '.join(sorted(unknown))}")
+    merged = {**old, **new}
+    out = overlays.clean_params(kind, merged)
+    if out is None:
+        raise HTTPException(422, "Fill in every field")
+    for name, spec in t.slots.items():  # clean_params cuts too-long text: here that is an error
+        v = merged[name]
+        given = (v.strip() if spec[0] == "str" else float(v) if spec[0] == "num"
+                 else [str(x).strip() for x in v if str(x).strip()])
+        if out[name] != given:
+            limit = (f"at most {spec[1]} characters" if spec[0] == "str" else f"between {spec[1]:g} and {spec[2]:g}"
+                     if spec[0] == "num" else f"{spec[1]}-{spec[2]} items of at most {spec[3]} characters")
+            raise HTTPException(422, f"'{name}' must be {limit}")
+    return out
+
+
+@router.patch("/{project_id}/words")
+async def edit_words(project_id: str, body: WordsUpdate, s: Session, cfg: Cfg) -> dict:
+    """Fix caption words: {"i": transcript index, "w": new text}, "" hides the word. Only captions change."""
+    p = await s.get(Project, project_id)
+    if p is None:
+        raise HTTPException(404, "Project not found")
+    if p.status != "ready":
+        raise HTTPException(409, "The video is still being analyzed")
+    d = pipeline.project_dir(cfg, project_id)
+    words = pipeline.transcript_words(d)
+    edits = pipeline.load_word_edits(d)
+    for e in body.edits:
+        if not 0 <= e.i < len(words):
+            raise HTTPException(422, f"There is no word number {e.i}")
+        if e.w == words[e.i]["w"]:
+            edits.pop(str(e.i), None)
+        else:
+            edits[str(e.i)] = {"w": e.w, "orig": words[e.i]["w"]}
+    # ponytail: two saves at once = last write wins; a per-project lock if that ever matters
+    tmp = d / f"{pipeline.WORD_EDITS}.tmp"
+    tmp.write_text(json.dumps(edits, ensure_ascii=False))
+    tmp.replace(d / pipeline.WORD_EDITS)
+    return {"changed": len(edits)}
 
 
 @router.get("/{project_id}/timeline")
@@ -166,7 +256,8 @@ async def get_timeline(project_id: str, s: Session, cfg: Cfg) -> dict:
         t += g.out_len
     lines = overlays.caption_lines(tl, pipeline.load_words(pipeline.project_dir(cfg, project_id)))
     return {"duration": round(tl.duration, 3), "segs": segs,
-            "lines": [{"text": " ".join(w for w, _, _ in ln), "start": ln[0][1], "end": ln[-1][2]} for ln in lines]}
+            "lines": [{"text": " ".join(x[0] for x in ln), "start": ln[0][1], "end": ln[-1][2],
+                       "words": [{"i": x[3], "w": x[0]} for x in ln]} for ln in lines]}
 
 
 @router.post("/{project_id}/render/{which}", response_model=ProjectRead, status_code=202)

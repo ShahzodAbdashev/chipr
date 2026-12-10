@@ -521,3 +521,110 @@ async def test_retention_deletes_old_projects_but_never_running_ones(client, mon
         await s.commit()
     assert left == {"2" * 32, "3" * 32, "4" * 32}
     assert not (cfg.data_dir / "projects" / ("1" * 32)).exists() and (cfg.data_dir / "projects" / ("2" * 32)).is_dir()
+
+
+async def _project_with_words(client, sample_video, monkeypatch) -> tuple[str, list[dict]]:
+    """Ready project: fake speech (words 0.3 s apart from 2.0 s) and a fake Claude that proposes one title."""
+    from app.services import llm, scribe
+
+    words = [{"w": w, "start": 2.0 + i * 0.3, "end": 2.25 + i * 0.3} for i, w in enumerate(
+        ["Salom", "eee", "bugun", "REST", "API", "yozamiz"])]
+
+    async def fake_transcribe(*_):
+        return {"language": "uzb", "text": "", "words": words, "events": []}
+
+    async def fake_ask(prompt, _settings, usage=None):
+        if "clean up a raw" in prompt:
+            return {"summary": "", "verdicts": {}, "edits": [], "notes": []}
+        return {"topic": "t", "title": "t", "description": "d", "chapters": [], "format": {}, "suggestions": [],
+                "edits": [{"kind": "title", "from": 3, "to": 4, "params": {"text": "REST API"}, "why": "topic",
+                           "confidence": 0.9}]}
+
+    monkeypatch.setattr(scribe, "transcribe", fake_transcribe)
+    monkeypatch.setattr(llm, "ask_json", fake_ask)
+    cfg = client.app.state.settings
+    monkeypatch.setattr(cfg, "elevenlabs_api_key", "fake")
+    monkeypatch.setattr(cfg, "llm_backend", "cli")
+    with sample_video.open("rb") as f:
+        pid = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()["id"]
+    return pid, words
+
+
+async def test_user_changes_a_cut_and_an_animation(client, sample_video, monkeypatch):
+    from sqlalchemy import select
+
+    from app.db import DecisionLog
+
+    pid, _ = await _project_with_words(client, sample_video, monkeypatch)
+    p = (await client.get(f"/api/projects/{pid}")).json()
+    assert p["status"] == "ready", p
+    cut = next(o for o in p["ops"] if o["kind"] == "cut" and o["start"] == 0)
+    title = next(o for o in p["ops"] if o["kind"] == "title")
+    assert cut["edited"] is False and cut["original"] is None and "signals" not in cut
+    url = f"/api/projects/{pid}/ops/{cut['op_id']}"
+
+    # inside "Salom" (2.0-2.25) and "bugun" (2.6-2.85): snapped to the nearest word edges
+    r = await client.patch(url, json={"start": 2.1, "end": 2.7})
+    assert r.status_code == 200, r.text
+    o = r.json()
+    assert (o["start"], o["end"], o["decision"], o["edited"]) == (2.0, 2.6, "keep", True)
+    assert o["original"] == {"start": cut["start"], "end": cut["end"], "params": {}}
+    # both ends inside one word: the whole word; the original stays the AI's
+    o = (await client.patch(url, json={"start": 3.25, "end": 3.3})).json()
+    assert (o["start"], o["end"]) == (3.2, 3.45) and o["original"]["end"] == cut["end"]
+
+    for bad in ({"start": 3, "end": 2}, {"start": -1}, {"end": 7}, {}):
+        assert (await client.patch(url, json=bad)).status_code == 422, bad
+
+    turl = f"/api/projects/{pid}/ops/{title['op_id']}"
+    o = (await client.patch(turl, json={"params": {"text": " Yangi mavzu "}, "start": 1.0, "end": 1.2})).json()
+    assert o["params"] == {"text": "Yangi mavzu"} and (o["start"], o["end"]) == (1.0, 2.5)  # clamped to the 1.5 s minimum
+    assert o["original"]["params"] == {"text": "REST API"} and o["decision"] == "keep"
+    for bad in ({"text": "x" * 33}, {"bogus": "x"}, {"text": " "}):
+        r = await client.patch(turl, json={"params": bad})
+        assert r.status_code == 422 and isinstance(r.json()["detail"], str), bad
+    assert (await client.patch(url, json={"params": {"text": "x"}})).status_code == 422  # a cut has no text
+
+    async with client.app.state.sessionmaker() as s:
+        rows = (await s.execute(select(DecisionLog).where(DecisionLog.project_id == pid)
+                                .order_by(DecisionLog.id))).scalars().all()
+    assert [r.decision for r in rows] == ["change", "change", "change"]
+    assert rows[0].signals["before"]["end"] == cut["end"]
+    assert rows[0].signals["after"] == {"start": 2.0, "end": 2.6, "params": {}}
+    assert rows[0].signals["rule"] == "pause" and rows[0].signals["edited"] is True
+
+    # "Update draft" builds from the edited ops: the cut now removes 2.0-2.6, so the draft is shorter than the source
+    await client.post(f"/api/projects/{pid}/render/draft")
+    assert (await client.get(f"/api/projects/{pid}")).json()["renders"]["draft"]["state"] == "ready"
+    segs = (await client.get(f"/api/projects/{pid}/timeline")).json()["segs"]
+    assert any(g["end"] == 3.2 for g in segs) and any(g["start"] == 3.45 for g in segs)
+
+
+async def test_user_fixes_caption_words(client, sample_video, monkeypatch):
+    from app.db import Project
+
+    pid, _ = await _project_with_words(client, sample_video, monkeypatch)
+    url = f"/api/projects/{pid}/words"
+    r = await client.patch(url, json={"edits": [{"i": 2, "w": " Bugun! "}, {"i": 4, "w": ""}]})
+    assert r.json() == {"changed": 2}
+    lines = (await client.get(f"/api/projects/{pid}/timeline")).json()["lines"]
+    said = [w for ln in lines for w in ln["words"]]
+    assert {"i": 2, "w": "Bugun!"} in said and all(w["i"] != 4 for w in said)
+    text = " ".join(ln["text"] for ln in lines)
+    assert "Bugun!" in text and "API" not in text and "REST" in text
+
+    await client.post(f"/api/projects/{pid}/render/draft")
+    srt = (await client.get(f"/api/projects/{pid}/media/draft.srt")).text
+    assert "Bugun!" in srt and "API" not in srt
+
+    # back to the original: the entry goes
+    assert (await client.patch(url, json={"edits": [{"i": 2, "w": "bugun"}]})).json() == {"changed": 1}
+    saved = json.loads((client.app.state.settings.data_dir / "projects" / pid / "words_edits.json").read_text())
+    assert saved == {"4": {"w": "", "orig": "API"}}
+
+    for bad in ({"i": 6, "w": "x"}, {"i": -1, "w": "x"}, {"i": 0, "w": "x" * 121}):
+        assert (await client.patch(url, json={"edits": [bad]})).status_code == 422, bad
+    async with client.app.state.sessionmaker() as s:
+        (await s.get(Project, pid)).status = "rendering"
+        await s.commit()
+    assert (await client.patch(url, json={"edits": [{"i": 0, "w": "x"}]})).status_code == 409

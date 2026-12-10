@@ -25,6 +25,7 @@ from app.services.rules import Op
 
 log = logging.getLogger(__name__)
 OVERLAY_KINDS = frozenset(overlays.TEMPLATES)
+WORD_EDITS = "words_edits.json"
 # which -> (input, output, max height, crf, aspect: None keeps the source's)
 RENDERS = {"draft": ("proxy.mp4", "draft.mp4", 720, 26, None), "export": ("source", "export.mp4", 1080, 20, None),
            "export_916": ("source", "export_916.mp4", 1920, 20, 9 / 16)}
@@ -121,9 +122,28 @@ def seed_transcript(settings: Settings, source: Path) -> Path | None:
     return path if path.is_file() else None
 
 
-def load_words(d: Path) -> list[dict]:
+def transcript_words(d: Path) -> list[dict]:
+    """The words as transcribed: timing for cuts. User fixes are not applied."""
     f = d / "transcript.json"
     return json.loads(f.read_text())["words"] if f.is_file() else []
+
+
+def load_word_edits(d: Path) -> dict:
+    """User fixes to caption words: {"<i>": {"w": new, "orig": original}}; "" hides the word."""
+    f = d / WORD_EDITS
+    return json.loads(f.read_text()) if f.is_file() else {}
+
+
+def load_words(d: Path) -> list[dict]:
+    """Caption words: user fixes applied, hidden words left out, "i" = index in the transcript.
+    Cuts and Claude ran on transcript_words; only captions/srt see these."""
+    edits = load_word_edits(d)
+    out = []
+    for i, w in enumerate(transcript_words(d)):
+        text = edits.get(str(i), {}).get("w", w["w"])
+        if text:
+            out.append({**w, "w": text, "i": i})
+    return out
 
 
 def load_faces(d: Path) -> list:
