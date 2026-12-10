@@ -20,7 +20,7 @@ const { KIND = 'all', WEB, API, OUT, VIDEO, DATA, LLM, CRASH, BUILD, PSQL } = pr
 // passing one XPASS (the fix landed: delete the number). Once deleted, the check is a hard FAIL if the bug comes back.
 // Safety net: an issue GitHub reports as closed counts as fixed even while it is still listed (needs `gh`).
 const KNOWN = {
-  19: 'crash leaves projects stuck, no Retry, raw server errors',
+  // 123: 'one line on the bug',  (empty: every known bug is fixed, every regression check must PASS)
 }
 let closed = new Set()
 try {

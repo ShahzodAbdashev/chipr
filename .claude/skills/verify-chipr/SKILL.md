@@ -68,8 +68,8 @@ video) is a `FAIL` whose detail starts with `blocked:`, never an XFAIL and never
 
 ### Known bugs (XFAIL list)
 
-`KNOWN` at the top of `bin/check.mjs` is the one list. Today it holds only #19 (still open). #15, #18, #21 and #22 were
-fixed by #47–#49 and removed, so their checks are hard. When a fix merges, delete its number from `KNOWN`: from then on
+`KNOWN` at the top of `bin/check.mjs` is the one list. Today it is empty: #15, #18, #19, #21 and #22 were
+fixed by #47–#51 and removed, so their checks are hard. When a fix merges, delete its number from `KNOWN`: from then on
 that check is a hard FAIL if the bug returns.
 Safety net: if `gh` works, an issue GitHub reports as closed is treated as fixed even while it is still listed (the run
 prints a reminder). New bug → add a check tagged with its number and add the number to `KNOWN` until it is fixed.
