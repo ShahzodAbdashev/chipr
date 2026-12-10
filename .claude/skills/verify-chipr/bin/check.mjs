@@ -187,9 +187,9 @@ async function feature() {
     return `${n} suggestions to review`
   })
   await check(K, 'draft-review: Before / After switch the video', null, async () => {
-    await page.getByRole('button', { name: 'Before' }).click()
+    await page.getByRole('button', { name: 'Before', exact: true }).click()
     await expect(video).toHaveAttribute('src', /proxy\.mp4$/)
-    await page.getByRole('button', { name: 'After' }).click()
+    await page.getByRole('button', { name: 'After', exact: true }).click()
     await expect(video).toHaveAttribute('src', /draft\.mp4/)
   })
   await check(K, 'draft-review: undo a cut + keep a suggestion -> decision_log', null, async () => {
