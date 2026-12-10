@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Logo, Icon } from '../ui'
-import { decideOp, mmss, projectPatch, startRender, waitRender, type Report } from '../api'
+import { mmss, projectPatch, startRender, waitRender, type Report } from '../api'
 import { useStore, type Edit, type Decision, type Project } from '../store'
 import './Draft.css'
 
@@ -36,6 +36,8 @@ function EditCard({ edit, decision, onDecide, onChange }: { edit: Edit; decision
   )
 }
 
+const NOTE: Record<string, string> = { forgot: 'Forgot to say', move: 'Better earlier', rerecord: 'Re-record' }
+
 function ReportPanel({ r }: { r?: Report }) {
   if (!r) return <p className="dr-hint dr-report__empty">No report yet. It needs a transcript and the AI step.</p>
   const q = r.quality
@@ -53,7 +55,7 @@ function ReportPanel({ r }: { r?: Report }) {
       {r.format?.main && <section><span className="dr-label">Format · {r.format.main}</span><p className="dr-hint">{r.format.why}</p>
         {r.format.clips.map((c) => <p key={c.start} className="dr-hint"><span className="mono">{mmss(c.start)}–{mmss(c.end)}</span> {c.why}</p>)}</section>}
       {!!r.notes?.length && <section><span className="dr-label">Things you may have missed</span>
-        {r.notes.map((n, i) => <p key={i} className="dr-hint"><span className="mono">{mmss(n.t)}</span> {n.type} · {n.text}</p>)}</section>}
+        {r.notes.map((n, i) => <p key={i} className="dr-hint"><span className="mono">{mmss(n.t)}</span> {NOTE[n.type] ?? 'Note'} · {n.text}</p>)}</section>}
       {!!r.suggestions?.length && <section><span className="dr-label">Suggestions</span>
         {r.suggestions.map((x, i) => <p key={i} className="dr-hint">{x.at != null && <span className="mono">{mmss(x.at)} </span>}{x.text}</p>)}</section>}
     </div>
@@ -61,7 +63,8 @@ function ReportPanel({ r }: { r?: Report }) {
 }
 
 export default function Draft() {
-  const { project, setProject } = useStore()
+  const { project, setProject, decide: save } = useStore()
+  const [saveError, setSaveError] = useState('')
   const [view, setView] = useState<'before' | 'after'>('after')
   const [versions, setVersions] = useState(INITIAL_VERSIONS)
   const [selected, setSelected] = useState<string>(project.version)
@@ -115,15 +118,13 @@ export default function Draft() {
   const undone = EDITS.filter((e) => dec[e.id] === 'undo').length
   const left = EDITS.filter((e) => !dec[e.id] && !e.applied).length
 
-  const decide = (id: string, v: 'keep' | 'undo') => {
-    const next = dec[id] === v ? undefined : v
-    setProject({ decisions: { ...dec, [id]: next } })
-    if (project.projectId) { void decideOp(project.projectId, id, next ?? null); setDirty(true) }
+  const saveAll = (ids: string[], d: Decision) => {
+    setSaveError('')
+    if (live) setDirty(true)
+    save(ids, d).catch((e: Error) => setSaveError(e.message))
   }
-  const keepAll = () => {
-    setProject({ decisions: Object.fromEntries(EDITS.map((e) => [e.id, 'keep'])) })
-    if (project.projectId) { EDITS.forEach((e) => void decideOp(project.projectId!, e.id, 'keep')); setDirty(true) }
-  }
+  const decide = (id: string, v: 'keep' | 'undo') => saveAll([id], dec[id] === v ? undefined : v)
+  const keepAll = () => saveAll(EDITS.map((e) => e.id), 'keep')
   const pickVersion = (id: string) => {
     setSelected(id)
     if (live) setView(id === 'orig' ? 'before' : 'after')
@@ -218,6 +219,7 @@ export default function Draft() {
               <button className="btn btn--sm dr-keepall" onClick={keepAll}>Keep all</button>
             </div>
             <span className="dr-hint">{kept} kept · {undone} undone · {left} to review</span>
+            {saveError && <span className="dr-hint error" role="alert">{saveError}</span>}
             {live && <div className="dr-aside__row">
               <span className="dr-hint">{rendering ? 'Rendering the new draft…' : renderError ? `Render failed · ${renderError}` : dirty ? 'Your changes are not in the video yet' : `Draft ${project.draft?.version ?? 1} · ${project.draftDuration}`}</span>
               <button className="btn btn--sm btn--primary" disabled={!dirty || rendering} onClick={rerender}>{rendering ? 'Rendering…' : 'Update draft'}</button>

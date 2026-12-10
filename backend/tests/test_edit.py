@@ -84,6 +84,18 @@ def test_report_turns_word_numbers_into_seconds():
     assert r["suggestions"] == [{"at": None, "text": "Add captions"}]
 
 
+def test_user_text_never_shows_word_numbers():
+    # issue #21: Claude wrote "words 60-66" / "after word 15" into notes and suggestions
+    assert planner.times("(words 5-7) belongs after word 1; see #9", WORDS) == "(00:05–00:07) belongs after 00:01; see 00:09"
+    assert planner.times("Cut words 2 to 3, word 99 stays", WORDS) == "Cut 00:02–00:03, word 99 stays"
+    r = planner.report({"suggestions": [{"at": 2, "text": "Re-record words 8-9"}], "format": {"why": "word 10 is the hook"}}, WORDS)
+    assert r["suggestions"][0]["text"] == "Re-record 00:08–00:09" and r["format"]["why"] == "00:10 is the hook"
+    n = planner.cleanup_notes({"notes": [{"at": 4, "type": "move", "text": "(words 5-6) belongs after word 1"}]}, WORDS)
+    assert n[0]["text"] == "(00:05–00:06) belongs after 00:01"
+    ops = planner.cleanup_ops({"edits": [{"kind": "cut", "from": 1, "to": 2, "why": "repeat of words 3-4", "confidence": 0.9}]}, WORDS)
+    assert ops[0].why == "repeat of 00:03–00:04"
+
+
 def test_prompts_number_words_and_hide_cut_words():
     cut = Op("cut", 0.9, 2.7, "restart", 0.9, "auto")
     p = planner.enhance_prompt(WORDS, [cut], [], 12.0)

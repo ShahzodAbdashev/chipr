@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useStore } from '../store'
-import { API, getProject, projectPatch, type StepEvent } from '../api'
+import { API, getProject, projectPatch, retryProject, type StepEvent } from '../api'
 import { Icon, Logo } from '../ui'
 import './Analyzing.css'
 
@@ -47,17 +47,24 @@ const KEYS = ['sound', 'speech', 'tone', 'cut', 'animation', 'music']
 const NAMES: Record<string, string> = { orchestrator: 'Orchestrator', sound: 'Sound agent', speech: 'Speech agent', tone: 'Tone agent', cut: 'Cut agent', animation: 'Animation agent', music: 'Music agent', draft: 'Draft builder' }
 
 // Live progress from the backend (SSE). EventSource reconnects and resumes via Last-Event-ID.
-function useLive(id?: string) {
+// run: bump it to reopen the stream after Retry. The stream replays the failed run first; the next orchestrator
+// event after a failure starts a new run, so the cards reset there.
+function useLive(id: string | undefined, run: number) {
   const [steps, setSteps] = useState<Record<string, StepEvent>>({})
   const [last, setLast] = useState<StepEvent | null>(null)
   const [end, setEnd] = useState<string | null>(null)
   useEffect(() => {
     if (!id) return
+    setSteps({}); setLast(null); setEnd(null)
     const es = new EventSource(`${API}/api/projects/${id}/events`)
-    es.onmessage = (m) => { const e: StepEvent = JSON.parse(m.data); setSteps((s) => ({ ...s, [e.step]: e })); setLast(e) }
+    es.onmessage = (m) => {
+      const e: StepEvent = JSON.parse(m.data)
+      setSteps((s) => (e.step === 'orchestrator' && s.orchestrator?.status === 'failed' ? { [e.step]: e } : { ...s, [e.step]: e }))
+      setLast(e)
+    }
     es.addEventListener('end', (m) => { setEnd(JSON.parse((m as MessageEvent).data).status); es.close() })
     return () => es.close()
-  }, [id])
+  }, [id, run])
   return { steps, last, end }
 }
 
@@ -83,14 +90,32 @@ export default function Analyzing() {
   const { project, setProject } = useStore()
   const [t, setT] = useState(0)
   const isLive = !!project.projectId
-  const live = useLive(project.projectId)
+  const [run, setRun] = useState(0)
+  const [retryError, setRetryError] = useState('')
+  const [retrying, setRetrying] = useState(false)
+  const live = useLive(project.projectId, run)
 
   useEffect(() => {
     if (live.end !== 'ready' || !project.projectId) return
     let gone = false
-    getProject(project.projectId).then((p) => { if (!gone) { setProject(projectPatch(p)); nav('/draft') } })
+    // replace: Back from the draft should not land on a finished progress screen
+    getProject(project.projectId).then((p) => { if (!gone) { setProject(projectPatch(p)); nav('/draft', { replace: true }) } })
     return () => { gone = true }
   }, [live.end]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const retry = async () => {
+    if (!project.projectId) return
+    setRetrying(true)
+    setRetryError('')
+    try {
+      await retryProject(project.projectId)
+      setRun((r) => r + 1)
+    } catch (e) {
+      setRetryError((e as Error).message)
+    } finally {
+      setRetrying(false)
+    }
+  }
 
   useEffect(() => {
     if (isLive) return
@@ -109,8 +134,26 @@ export default function Analyzing() {
   const builder = isLive ? liveState('draft') : statusAt(t, BUILD_START, TOTAL)
   const allDone = builder === 'done'
   const failed = live.steps.orchestrator?.status === 'failed'
+  if (isLive && failed) return (
+    <div className="an">
+      <header className="an-header">
+        <div className="an-header__left"><Logo /><span className="an-header__brand">AI Studio</span><span className="an-header__muted">· {project.fileName}</span></div>
+        <span className="an-header__muted">Failed</span>
+      </header>
+      <main className="an-main an-failed" role="alert">
+        <span className="eyebrow">Step 2 of 4</span>
+        <h1>We could not finish this video</h1>
+        <p>{live.steps.orchestrator.message || 'Something went wrong.'}</p>
+        {retryError && <p className="error">{retryError}</p>}
+        <div className="an-failed__actions">
+          <button type="button" className="btn btn--primary" disabled={retrying} onClick={retry}>{retrying ? 'Retrying…' : 'Retry'}</button>
+          <button type="button" className="btn" onClick={() => nav('/')}>Upload another video</button>
+        </div>
+      </main>
+    </div>
+  )
   const log: [number, string, string] = isLive
-    ? (live.last ? [t, NAMES[live.last.step] ?? live.last.step, failed ? `failed · ${live.last.message}` : live.last.message] : [0, 'Orchestrator', 'starting…'])
+    ? (live.last ? [t, NAMES[live.last.step] ?? live.last.step, live.last.message] : [0, 'Orchestrator', 'starting…'])
     : LOG.filter(([at]) => at <= t).pop() ?? LOG[0]
 
   return (
@@ -121,7 +164,7 @@ export default function Analyzing() {
           <span className="an-header__brand">AI Studio</span>
           <span className="an-header__muted">· {project.fileName}</span>
         </div>
-        <span className="an-header__muted">{allDone ? 'Ready' : failed ? 'Failed' : isLive ? 'Working…' : `About ${Math.max(1, Math.ceil(((TOTAL - t) / TOTAL) * 2))} min left`}</span>
+        <span className="an-header__muted">{allDone ? 'Ready' : isLive ? 'Working…' : `About ${Math.max(1, Math.ceil(((TOTAL - t) / TOTAL) * 2))} min left`}</span>
       </header>
 
       <main className="an-main">
@@ -204,7 +247,7 @@ export default function Analyzing() {
 
         <div className="an-log">
           <span className="an-log__line" aria-live="polite"><span className="an-log__time">{isLive ? '' : clock(log[0]) + ' '}</span><b>{log[1]}</b> <span className="an-log__text">{log[2]}</span></span>
-          <button type="button" className="btn an-cta" disabled={!allDone} onClick={() => nav('/draft')}>The draft opens here when ready</button>
+          <button type="button" className="btn an-cta" disabled={!allDone} onClick={() => nav('/draft', { replace: true })}>The draft opens here when ready</button>
         </div>
       </main>
     </div>

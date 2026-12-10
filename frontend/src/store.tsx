@@ -1,6 +1,8 @@
-// Project state shared across screens. Mock data only; swap for API calls later.
-import { createContext, useContext, useState, type ReactNode } from 'react'
-import type { RenderState, Report } from './api'
+// Project state shared across screens. A real project lives in the URL (?p=<id>) so reload and shared links work;
+// the mock "Lesson 04" shows only when there is no project at all.
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { decideOp, getProject, projectPatch, type RenderState, type Report } from './api'
 
 export type Decision = 'keep' | 'undo' | undefined
 export type EditKind = 'Cut' | 'Animation' | 'Music' | 'Sound' | 'Captions'
@@ -34,6 +36,8 @@ export interface Project {
 interface Store {
   project: Project
   setProject: (patch: Partial<Project>) => void
+  /** Keep/undo edits. Shown at once, rolled back (and throws) if the server did not save them. */
+  decide: (ids: string[], d: Decision) => Promise<void>
 }
 
 const defaultProject: Project = {
@@ -48,10 +52,49 @@ const defaultProject: Project = {
 
 const Ctx = createContext<Store | null>(null)
 
+// Must sit inside the router.
 export function StoreProvider({ children }: { children: ReactNode }) {
+  const nav = useNavigate()
+  const loc = useLocation()
+  const urlId = new URLSearchParams(loc.search).get('p')
   const [project, set] = useState<Project>(defaultProject)
+  const [loading, setLoading] = useState(!!urlId)
+  const now = useRef(project)
+  now.current = project
   const setProject = (patch: Partial<Project>) => set((p) => ({ ...p, ...patch }))
-  return <Ctx.Provider value={{ project, setProject }}>{children}</Ctx.Provider>
+
+  // reload, Back or a shared link: load the project named in the URL
+  useEffect(() => {
+    if (!urlId || urlId === project.projectId) return
+    setLoading(true)
+    getProject(urlId)
+      .then((p) => {
+        set({ ...defaultProject, ...projectPatch(p) })
+        if (p.status !== 'ready' && loc.pathname !== '/analyzing') nav(`/analyzing?p=${p.id}`, { replace: true })
+      })
+      .catch((e: Error) => { set(defaultProject); nav('/', { replace: true, state: { notice: e.message } }) })
+      .finally(() => setLoading(false))
+  }, [urlId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // in-app navigation drops the query: put the id back
+  useEffect(() => {
+    if (project.projectId && !urlId && loc.pathname !== '/') nav({ pathname: loc.pathname, search: `?p=${project.projectId}` }, { replace: true })
+  }, [project.projectId, urlId, loc.pathname]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const decide = async (ids: string[], d: Decision) => {
+    const id = now.current.projectId
+    const before = now.current.decisions
+    set((p) => ({ ...p, decisions: { ...p.decisions, ...Object.fromEntries(ids.map((o) => [o, d])) } }))
+    if (!id) return
+    const res = await Promise.allSettled(ids.map((o) => decideOp(id, o, d ?? null)))
+    const failed = ids.filter((_, i) => res[i].status === 'rejected')
+    if (!failed.length) return
+    set((p) => ({ ...p, decisions: { ...p.decisions, ...Object.fromEntries(failed.map((o) => [o, before[o]])) } }))
+    throw new Error(`Not saved · ${failed.length === 1 ? 'that change' : `${failed.length} changes`}, try again`)
+  }
+
+  if (loading) return <p className="store-loading">Loading your project…</p>
+  return <Ctx.Provider value={{ project, setProject, decide }}>{children}</Ctx.Provider>
 }
 
 export function useStore(): Store {

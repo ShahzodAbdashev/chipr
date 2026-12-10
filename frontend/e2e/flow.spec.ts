@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 
 // 8 s test lesson: silence, tone ("speech"), a 1.5 s pause, tone, silence. No transcript: rule cuts + render only.
@@ -48,6 +48,22 @@ test('upload → analyze → review → update draft → report → export', asy
   await expect(video).toHaveAttribute('src', /draft\.mp4\?v=2$/, { timeout: 120_000 })
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.duration), { timeout: 30_000 }).toBeGreaterThan(draft1 + 1)
 
+  // Reload keeps the real project (id in the URL), with the saved decision and the new draft (#18)
+  await expect(page).toHaveURL(/\/draft\?p=\w+/)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: /AI made \d+ edits/ })).toBeVisible()
+  await expect(page.getByText('Lesson 04')).toHaveCount(0)
+  await expect(pause).toContainText('Undone')
+  await expect(video).toHaveAttribute('src', /draft\.mp4\?v=2$/)
+
+  // A Keep/Undo the server did not save is rolled back and says so (#20)
+  await page.route('**/ops/*', (r) => r.fulfill({ status: 500, body: '{"detail":"down"}' }))
+  const voice = page.locator('article', { hasText: 'Cleaned and leveled your voice' })
+  await voice.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByRole('alert')).toContainText('Not saved')
+  await expect(voice).toContainText('Applied')
+  await page.unroute('**/ops/*')
+
   // Report tab: quality and length from the backend
   await page.getByRole('tab', { name: 'Report' }).click()
   await expect(page.getByText(/Quality · \d+\/100/)).toBeVisible()
@@ -94,4 +110,23 @@ test('upload → analyze → review → update draft → report → export', asy
   expect(res.headers()['content-disposition']).toContain('attachment')
   expect((await res.body()).length).toBeGreaterThan(10_000)
   await page.screenshot({ path: 'e2e/.shots/export.png' })
+})
+
+test('a broken upload ends on an error panel with Retry and Upload another (#19)', async ({ page }) => {
+  mkdirSync('e2e/.tmp', { recursive: true })
+  writeFileSync('e2e/.tmp/broken.mp4', 'not a video')
+  await page.goto('/')
+  await page.locator('input[type=file]').setInputFiles('e2e/.tmp/broken.mp4')
+  await expect(page.getByRole('heading', { name: 'We could not finish this video' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible()
+  await page.reload() // still the same failed project, not the demo
+  await expect(page.getByRole('heading', { name: 'We could not finish this video' })).toBeVisible()
+  await page.getByRole('button', { name: 'Upload another video' }).click()
+  await expect(page).toHaveURL(/\/$/)
+})
+
+test('a link to an unknown project goes back to Upload with a message', async ({ page }) => {
+  await page.goto('/draft?p=doesnotexist')
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByRole('alert')).toContainText('does not exist')
 })

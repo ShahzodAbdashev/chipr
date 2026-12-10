@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon, Logo } from '../ui'
 import { useStore } from '../store'
-import { decideOp, getProject, getTimeline, mmss, projectPatch, startRender, waitRender, type ApiOp, type ApiProject } from '../api'
+import { getProject, getTimeline, mmss, projectPatch, startRender, waitRender, type ApiOp, type ApiProject } from '../api'
 import { buildTracks, ticks, type ApiTimeline, type Clip, type Kind } from '../timeline'
 import './Editor.css'
 
@@ -45,7 +45,8 @@ export default function Editor() {
 }
 
 function LiveEditor({ id }: { id: string }) {
-  const { project, setProject } = useStore()
+  const { project, setProject, decide: save } = useStore()
+  const [saveError, setSaveError] = useState('')
   const [left, setLeft] = useState<string>('anim')
   const [right, setRight] = useState<string>('props')
   const [proj, setProj] = useState<ApiProject>()
@@ -94,10 +95,9 @@ function LiveEditor({ id }: { id: string }) {
   const pick = (c: Clip) => { setSel(c.id); setRight('props'); seek(c.start) }
   const toggle = () => { const v = vid.current; if (v) v.paused ? void v.play() : v.pause() }
   const decide = (opId: string, v: 'keep' | 'undo') => {
-    const next = dec[opId] === v ? undefined : v
-    setProject({ decisions: { ...dec, [opId]: next } })
-    void decideOp(id, opId, next ?? null)
+    setSaveError('')
     setDirty(true)
+    save([opId], dec[opId] === v ? undefined : v).catch((e: Error) => setSaveError(e.message))
   }
   const rerender = async () => {
     setRendering(true)
@@ -249,7 +249,7 @@ function LiveEditor({ id }: { id: string }) {
         <div className="ed-timeline__bar">
           <span className="ed-subtle ed-12">Click a clip to select it and jump there · faded clips are not in the video</span>
           <div className="ed-tools">
-            <span className="ed-subtle ed-12">{rendering ? 'Rendering the new draft…' : renderError ? `Render failed · ${renderError}` : stale ? 'Your changes are not in the video yet' : `Draft ${project.draft?.version ?? 1} · ${mmss(tl.duration)}`}</span>
+            <span className="ed-subtle ed-12">{saveError ? <span className="error" role="alert">{saveError}</span> : rendering ? 'Rendering the new draft…' : renderError ? `Render failed · ${renderError}` : stale ? 'Your changes are not in the video yet' : `Draft ${project.draft?.version ?? 1} · ${mmss(tl.duration)}`}</span>
             <button className="btn btn--sm btn--primary" disabled={!stale || rendering} onClick={rerender}>{rendering ? 'Rendering…' : 'Update draft'}</button>
           </div>
         </div>

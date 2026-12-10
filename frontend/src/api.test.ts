@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { media, mmss, projectPatch, toEdit, type ApiOp, type ApiProject } from './api'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { decideOp, getProject, media, mmss, projectPatch, retryProject, toEdit, waitRender, type ApiOp, type ApiProject } from './api'
 
 const op = (o: Partial<ApiOp>): ApiOp => ({
   op_id: 'op1', agent: 'cut', kind: 'cut', start: 0, end: 1, why: 'Long pause (1.0 s)', params: {},
@@ -65,5 +65,47 @@ describe('projectPatch', () => {
     expect(s.previewUrl).toMatch(/proxy\.mp4$/)
     expect(s.title).toBe('lesson-04')
     expect(s.draftDuration).toBe('01:38')
+  })
+})
+
+// fetch stub: answers each call with the next [status, body], the last one repeats
+function stubFetch(...answers: [number, unknown][]) {
+  const calls: [string, RequestInit | undefined][] = []
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    calls.push([url, init])
+    const [status, body] = answers.length > 1 ? answers.shift()! : answers[0]
+    return new Response(JSON.stringify(body), { status })
+  })
+  return calls
+}
+afterEach(() => vi.unstubAllGlobals())
+
+describe('server calls', () => {
+  it('retryProject posts and returns the project; 409 says why', async () => {
+    const calls = stubFetch([202, { id: 'abc', status: 'processing' }])
+    expect(await retryProject('abc')).toEqual({ id: 'abc', status: 'processing' })
+    expect(calls[0][0]).toMatch(/\/api\/projects\/abc\/retry$/)
+    expect(calls[0][1]?.method).toBe('POST')
+    stubFetch([409, { detail: 'Only a failed project can be retried' }])
+    await expect(retryProject('abc')).rejects.toThrow('Only a failed project can be retried')
+  })
+
+  it('decideOp throws when the server did not save it', async () => {
+    stubFetch([200, {}])
+    await expect(decideOp('abc', 'op1', 'keep')).resolves.toBeUndefined()
+    stubFetch([500, { detail: 'boom' }])
+    await expect(decideOp('abc', 'op1', 'keep')).rejects.toThrow()
+  })
+
+  it('getProject: unknown id has a plain message', async () => {
+    stubFetch([404, { detail: 'Project not found' }])
+    await expect(getProject('nope')).rejects.toThrow(/does not exist/)
+  })
+
+  it('waitRender stops on failed and gives up after the timeout', async () => {
+    stubFetch([200, { renders: { draft: { state: 'rendering' } } }], [200, { renders: { draft: { state: 'failed', error: 'x' } } }])
+    expect((await waitRender('abc', 'draft', 1)).renders?.draft?.state).toBe('failed')
+    stubFetch([200, { renders: { draft: { state: 'rendering' } } }])
+    await expect(waitRender('abc', 'draft', 1, 20)).rejects.toThrow(/too long/)
   })
 })

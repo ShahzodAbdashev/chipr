@@ -5,12 +5,14 @@
 Claude answers with word numbers, never seconds: code turns them into times on word edges.
 Everything is validated here before it becomes an edit."""
 import math
+import re
 
 from app.services import overlays
 from app.services.rules import Op, word_span
 
 LANG = ("Write on-screen text (params) in the video's own language and spelling (Uzbek Latin if Uzbek). "
-        "Write why/summary/notes/suggestions in short plain English for the user.")
+        "Write why/summary/notes/suggestions in short plain English for the user. In that text never cite word "
+        "numbers: quote the words instead.")
 
 CLEANUP = """You clean up a raw educational video (mostly Uzbek, sometimes Russian/English, often mixed).
 The transcript has a number before every word: 12:salom. Refer to words ONLY by these numbers.
@@ -107,6 +109,23 @@ def enhance_prompt(words: list[dict], ops: list[Op], notes: list[dict], duration
                           duration=duration, notes=note_txt, transcript=packed(words, keep))
 
 
+_WORD_REF = re.compile(r"(?:\b[Ww]ords?\s+|#)(\d+)(?:\s*(?:-|–|to)\s*(\d+))?")
+
+
+def _mmss(s: float) -> str:
+    return f"{int(s) // 60:02d}:{int(s) % 60:02d}"
+
+
+def times(text: str, words: list[dict]) -> str:
+    """Word numbers Claude still wrote into user text ("words 60-66", "after word 15") -> mm:ss."""
+    def sub(m: re.Match) -> str:
+        i, j = _idx(m[1], len(words)), _idx(m[2], len(words)) if m[2] else None
+        if i is None or (m[2] and j is None):
+            return m[0]
+        return _mmss(words[i]["start"]) + (f"–{_mmss(words[j]['end'])}" if j is not None else "")
+    return _WORD_REF.sub(sub, text)
+
+
 def _idx(v, n: int) -> int | None:
     try:
         i = int(v)
@@ -156,7 +175,7 @@ def cleanup_ops(answer: dict, words: list[dict]) -> list[Op]:
         if b - a < 0.2:
             continue
         mode = "auto" if kind == "cut" and conf >= 0.85 else "proposed"
-        ops.append(Op(kind, a, b, str(e.get("why", ""))[:200], conf, mode, "cut", params,
+        ops.append(Op(kind, a, b, times(str(e.get("why", "")), words)[:200], conf, mode, "cut", params,
                       {"source": "claude", "stage": "cleanup", "reason": str(e.get("reason", ""))[:20], "words": [i, j]}))
     return ops
 
@@ -165,7 +184,7 @@ def cleanup_notes(answer: dict, words: list[dict]) -> list[dict]:
     out = []
     for nt in answer.get("notes", []) if isinstance(answer.get("notes"), list) else []:
         if isinstance(nt, dict) and (i := _idx(nt.get("at"), len(words))) is not None and nt.get("text"):
-            out.append({"at": i, "t": words[i]["start"], "type": str(nt.get("type", "note"))[:12], "text": str(nt["text"])[:200]})
+            out.append({"at": i, "t": words[i]["start"], "type": str(nt.get("type", "note"))[:12], "text": times(str(nt["text"]), words)[:200]})
     return out
 
 
@@ -183,7 +202,7 @@ def enhance_ops(answer: dict, words: list[dict], duration: float) -> list[Op]:
         b = min(duration, max(words[j]["end"], a + t.min_s), a + t.max_s)
         if a < 2 and e["kind"] != "title":
             continue
-        cands.append(Op(e["kind"], a, b, str(e.get("why", ""))[:200], _conf(e), "proposed", "animation", params,
+        cands.append(Op(e["kind"], a, b, times(str(e.get("why", "")), words)[:200], _conf(e), "proposed", "animation", params,
                         {"source": "claude", "stage": "enhance", "words": [i, j]}))
     # most confident first, no two on screen at once, at most cap_for(duration)
     ops: list[Op] = []
@@ -209,14 +228,14 @@ def report(answer: dict, words: list[dict]) -> dict:
     clips = []
     for c in fmt.get("clips", []) if isinstance(fmt.get("clips"), list) else []:
         if isinstance(c, dict) and (i := _idx(c.get("from"), n)) is not None and (j := _idx(c.get("to"), n)) is not None and j > i:
-            clips.append({"start": round(words[i]["start"], 2), "end": round(words[j]["end"], 2), "why": str(c.get("why", ""))[:200]})
+            clips.append({"start": round(words[i]["start"], 2), "end": round(words[j]["end"], 2), "why": times(str(c.get("why", "")), words)[:200]})
     return {
-        "topic": str(answer.get("topic", ""))[:200],
+        "topic": times(str(answer.get("topic", "")), words)[:200],
         "title": str(answer.get("title", ""))[:120],
         "description": str(answer.get("description", ""))[:600],
         "chapters": [{"at": t, "title": str(c.get("title", ""))[:80]} for c in lst("chapters") if (t := at(c.get("at"))) is not None],
-        "format": {"main": str(fmt.get("main", ""))[:10], "why": str(fmt.get("why", ""))[:300], "clips": clips},
-        "suggestions": [{"at": at(s.get("at")), "text": str(s.get("text", ""))[:300]} for s in lst("suggestions") if s.get("text")],
+        "format": {"main": str(fmt.get("main", ""))[:10], "why": times(str(fmt.get("why", "")), words)[:300], "clips": clips},
+        "suggestions": [{"at": at(s.get("at")), "text": times(str(s.get("text", "")), words)[:300]} for s in lst("suggestions") if s.get("text")],
     }
 
 
