@@ -18,8 +18,13 @@ The maintained source for verifying what a chipr user can do. Read this index, t
 
 ## Proof and skip reporting
 
-- Proof = screenshot + `results.json` step + the side effect (DB row, downloaded file, ffprobe numbers).
-- A step that cannot run (no AI, no transcript) is a FAIL with the reason, never a pass via another path.
+- Proof = screenshot + the check in `summary.json` + the side effect (DB row, downloaded file, ffprobe numbers).
+- A check that cannot run (no AI, no transcript) is a FAIL with `blocked: <reason>`, never a pass via another path.
+
+## Which kind checks what
+
+`chipr-verify check [feature|regression|ui|integration|resilience|all]` (see SKILL.md). Each feature file below names
+the `feature` checks for its end state, and the other kinds that touch it. Known open bugs show as XFAIL until fixed.
 
 ## Features
 

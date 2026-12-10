@@ -23,6 +23,12 @@ Preconditions:
 - **Proof.** `GET /api/projects/<id>` → `report.title` is non-empty (seed: a Go REST API lesson title in Uzbek).
   Screenshot `report.png`.
 
+## Other kinds
+
+- `regression` #21: the Report text has no `word N`, `#N` or raw note keys (`move ·`); blocked without AI notes.
+- `integration`: `report` fields type-check against `Report` in `frontend/src/api.ts`.
+- `ui` screen `report`.
+
 ## Gotchas
 
 - With `--no-ai` there is no title/topic: the step must fail with that reason.
