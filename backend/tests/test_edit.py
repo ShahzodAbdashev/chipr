@@ -121,3 +121,11 @@ def test_voice_chain_fixes_only_what_was_measured():
     noisy, why = quality.voice_chain({"noise_db": -40, "hum": True, "clipped": True})
     assert any(f.startswith("afftdn=nr=20") for f in noisy) and "adeclip" in noisy and len(why) == 4
     assert quality.quality_report({"width": 640, "height": 360}, {"noise_db": -40}, 40)["overall"] < 70
+
+
+def test_list_card_dims_left_half_in_16x9_whole_frame_in_9x16():
+    # 16:9: the speaker sits in the middle, the list takes the left half. 9:16: no free side, so it becomes a slide.
+    wide = overlays._list(0, 4, 1280, 720, "Plan", ["a", "b"])
+    tall = overlays._list(0, 4, 720, 1280, "Plan", ["a", "b"])
+    assert len([e for e in wide if r"\p1" in e]) > 1
+    assert [e for e in tall if r"\p1" in e] == overlays._dim(0, 4, 720, 1280)

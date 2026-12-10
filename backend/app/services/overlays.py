@@ -102,9 +102,9 @@ def _dim(t0: float, t1: float, w: int, h: int, right: int | None = None) -> list
 
 
 def _list(t0, t1, w, h, heading, items, numbered=True) -> list[str]:
-    # ponytail: lists sit on the left half, assuming a centered speaker; place by face position once we detect faces
+    # 16:9: left half next to a centred speaker. 9:16 has no free side: dim the whole frame, the list is a slide.
     x = int(w * .05)
-    evs = [*_dim(t0, t1, w, h, int(w * .5)),
+    evs = [*_dim(t0, t1, w, h, None if h > w else int(w * .5)),
            _ev(t0, t1, "Accent", rf"{{\an4\move({x - 30},{int(h * .2)},{x},{int(h * .2)},0,200)\fad(150,200)}}{text(heading)}")]
     step = (t1 - t0) * 0.7 / len(items)
     for k, it in enumerate(items):
