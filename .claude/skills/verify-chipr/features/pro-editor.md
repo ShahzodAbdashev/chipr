@@ -24,9 +24,12 @@ Preconditions:
 - **Tracks.** In region `Timeline`: a video segment button named like `00:01–00:07`, a `Voice …` clip, caption clips
   (`.ed-clip--cap`, seed: 15) and animation clips (`.ed-clip--anim`, seed: 2).
 - **Seek.** Click the last animation or cut clip. `Selected edit` appears and testid `timecode` is not `00:00:00:00`.
-- **Proof.** Screenshots `editor.png`, `editor-selected.png`.
+- **Decide.** Click the first cut clip that is not faded, `Undo` in `Selected edit`: the clip fades and the API op is
+  `undo`. `Update draft` in the Timeline bar → monitor src `draft.mp4?v=3`.
+- **Proof.** The per-check screenshots in the evidence folder.
 
 ## Gotchas
 
 - Caption clips need a transcript (seed or Scribe key).
-- Keep/Undo + Update draft inside the editor are covered by `frontend/e2e/flow.spec.ts`, not by this journey yet.
+- Pin the clip by index: `.ed-clip--cut:not(.is-off)` jumps to the next clip once the first one fades.
+- `integration`: `GET /timeline` type-checks against `ApiTimeline` / `Seg` in `frontend/src/timeline.ts`. `ui` screen `editor`.

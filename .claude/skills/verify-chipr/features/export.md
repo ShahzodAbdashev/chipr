@@ -24,6 +24,12 @@ Preconditions:
 - **Reels.** Click `Export another`, target `Reels / Shorts`, `Export for Reels`; download. ffprobe: width/height ≈ 9/16.
 - **Proof.** `export-16x9.mp4`, `export-16x9.srt`, `export-9x16.mp4` in the evidence folder.
 
+## Other kinds
+
+- `integration`: `renders.export` / `renders.export_916` files exist in the project folder; ffprobe duration =
+  `renders[].duration` ± 0.5 s, audio stream present, export wide, export_916 9:16.
+- `ui` screen `export`.
+
 ## Gotchas
 
 - Output never upscales: a 720p source gives 1280x720 and 404x720, although the targets say `1080p`.

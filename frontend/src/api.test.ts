@@ -108,4 +108,13 @@ describe('server calls', () => {
     stubFetch([200, { renders: { draft: { state: 'rendering' } } }])
     await expect(waitRender('abc', 'draft', 1, 20)).rejects.toThrow(/too long/)
   })
+
+  it('waitRender keeps polling while the server is down (crash, restart) and shows its message after', async () => {
+    let n = 0
+    vi.stubGlobal('fetch', async () => {
+      if (++n < 3) throw new TypeError('Failed to fetch')
+      return new Response(JSON.stringify({ renders: { draft: { state: 'failed', error: 'The server restarted during the render.' } } }))
+    })
+    expect((await waitRender('abc', 'draft', 1)).renders?.draft?.error).toMatch(/restarted/)
+  })
 })

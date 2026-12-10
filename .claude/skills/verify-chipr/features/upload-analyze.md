@@ -25,6 +25,13 @@ Preconditions:
 - **Proof.** `GET /api/projects/<id>` (id from the draft video src) returns `status: "ready"` and the ops (seed: 14 ops).
   Screenshot `analyzing.png`.
 
+## Other kinds
+
+- `resilience`: corrupt `.mp4` → plain error + a way out (#19); `.txt` → 415 with a plain alert; SSE resume with
+  `Last-Event-ID` sends only newer events, then `end`.
+- `regression` #19: kill -9 during analysis → `failed` within 10 s of the restart, Retry on Analyzing, retry → `ready`.
+- `ui` screens `upload`, `analyzing`.
+
 ## Gotchas
 
 - Any video that is not a seed has no transcript without `ELEVENLABS_API_KEY`: only pause/silence cuts, no captions,

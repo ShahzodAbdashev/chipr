@@ -87,7 +87,13 @@ export async function waitRender(id: string, which: Which, ms = 1500, timeoutMs 
   for (;;) {
     if (Date.now() > until) throw new Error('The render is taking too long. Try again, or reload the page.')
     await new Promise((r) => setTimeout(r, ms))
-    const p = await getProject(id)
+    let p: ApiProject
+    try {
+      p = await getProject(id)
+    } catch (e) {
+      if (e instanceof TypeError) continue // server down (crash, restart): keep asking until it is back or the timeout
+      throw e
+    }
     const st = p.renders?.[which]?.state
     if (st === 'ready' || st === 'failed') return p
   }

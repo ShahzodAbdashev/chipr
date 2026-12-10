@@ -11,7 +11,7 @@ Keep/Undo is saved, and `Update draft` renders the next draft with the decisions
 - `draft-compare` `Before` shows the upload (`proxy.mp4`), `After` the draft.
 - `draft-decide` Keep / Undo per card; every decision appends a row to `decision_log`.
 - `draft-update` `Update draft` renders Draft N+1 that reflects the decisions.
-- `draft-keepall` `Keep all` (not covered by the journey yet).
+- `draft-keepall` `Keep all` (not covered yet).
 
 ## How to get to it (user POV)
 
@@ -30,6 +30,15 @@ Preconditions:
 - **Side effect.** `select count(*) from decision_log` grows by one per click.
 - **Update.** Click `Update draft`; src becomes `draft.mp4?v=2` and the duration is longer than Draft 1 by the undone
   cut (seed: undo the 1.8 s silent intro, 40.6 s → 42.4 s).
+
+## Other kinds
+
+- `integration`: after Undo / Undo / Keep clicks, every card's state equals `edit_op.decision`, the latest
+  `decision_log` row per op equals it, and the log's kind/mode/confidence equal the op's. The Draft plays
+  `draft.mp4?v=<renders.draft.version>`; ffprobe duration = `renders.draft.duration` ± 0.5 s.
+- `regression` #18 reload keeps the project; #15 applied pause cuts hold no word and keep ≥100 ms padding;
+  #19 kill -9 during Update draft → render `failed` within 10 s and the Draft says `Render failed`.
+- `ui` screen `draft`.
 
 ## Gotchas
 

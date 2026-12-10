@@ -1,7 +1,7 @@
-# deps / builds
-frontend/node_modules/
+# deps / builds (no trailing slash: chipr-verify symlinks them into worktrees)
+frontend/node_modules
 frontend/dist/
-backend/.venv/
+backend/.venv
 
 # secrets: keys live in backend/.env only
 .env
