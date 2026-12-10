@@ -15,13 +15,13 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 from fastapi.responses import FileResponse, StreamingResponse
 from python_multipart.exceptions import MultipartParseError
 from python_multipart.multipart import MultipartParser, parse_options_header
-from sqlalchemy import func, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import repo
 from app.config import Settings
 from app.db import DecisionLog, EditOp, Project, get_session
-from app.schemas import OpRead, OpUpdate, ProjectRead, WordReject, WordsUpdate
+from app.schemas import OpRead, OpUpdate, ProjectRead, ProjectSummary, WordReject, WordsUpdate
 from app.services import media, overlays, pipeline, timeline
 
 
@@ -151,6 +151,13 @@ async def upload(request: Request, bg: BackgroundTasks, s: Session, cfg: Cfg) ->
     await s.commit()
     bg.add_task(pipeline.run, project_id, request.app.state.sessionmaker, cfg)
     return await repo.get_project(s, project_id)  # type: ignore[return-value]
+
+
+@router.get("", response_model=list[ProjectSummary])
+async def list_projects(s: Session) -> list[Project]:
+    """Recent projects for the app rail, last touched first. shortcut: no owner filter until auth (#40)."""
+    q = select(Project).order_by(Project.last_activity_at.desc(), Project.created_at.desc()).limit(50)
+    return list((await s.execute(q)).scalars())
 
 
 @router.get("/{project_id}", response_model=ProjectRead)

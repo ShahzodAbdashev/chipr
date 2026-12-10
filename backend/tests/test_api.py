@@ -721,3 +721,29 @@ async def test_edits_count_as_activity_for_retention(client, sample_video, monke
     r = await client.patch(f"/api/projects/{pid}/ops/{op['op_id']}", json={"params": {"text": "REST"}})
     assert r.status_code == 200, r.text
     assert await age() < timedelta(minutes=5)
+
+
+async def test_list_projects_newest_first_at_most_50(client):
+    from datetime import UTC, datetime, timedelta
+
+    from app.db import Project
+
+    future = datetime.now(UTC) + timedelta(days=1)  # above every project other tests made
+    sm = client.app.state.sessionmaker
+    async with sm() as s:
+        s.add_all([Project(id=f"{i:032x}", filename=f"v{i}.mp4", status="ready",
+                           last_activity_at=future + timedelta(minutes=i)) for i in range(1, 53)])
+        await s.commit()
+
+    r = await client.get("/api/projects")
+
+    assert r.status_code == 200
+    rows = r.json()
+    assert len(rows) == 50
+    assert [p["id"] for p in rows[:2]] == [f"{52:032x}", f"{51:032x}"]  # last touched first; 1 and 2 fall off
+    assert set(rows[0]) == {"id", "filename", "status", "created_at", "last_activity_at"}
+    assert rows[0]["filename"] == "v52.mp4"
+    async with sm() as s:  # leave the shared test database as it was
+        for i in range(1, 53):
+            await s.delete(await s.get(Project, f"{i:032x}"))
+        await s.commit()
