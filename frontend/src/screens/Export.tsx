@@ -50,7 +50,7 @@ export default function Export() {
   const pickTarget = (target: 'yt' | 'reels') =>
     patch(target === 'yt' ? { target, ratio: '16:9', captions: 'Separate file' } : { target, ratio: '9:16', captions: 'Burn in' })
 
-  // fake render: -1 idle, 0..99 running, 100 done
+  // render progress: -1 idle, 0..99 running, 100 done (real from the server; a demo timer on mock data)
   const [pct, setPct] = useState(-1)
   const [error, setError] = useState('')
   const [version, setVersion] = useState(0)
@@ -63,18 +63,15 @@ export default function Export() {
     if (id) {
       // real export: full quality from the original file, with every kept edit; 9:16 crops around the face
       setPct(0)
-      timer.current = window.setInterval(() => setPct((p) => Math.min(95, p + 1)), 400)
       try {
         await startRender(id, which)
-        const r = (await waitRender(id, which)).renders?.[which]
+        const r = (await waitRender(id, which, (p) => setPct(Math.min(99, p)))).renders?.[which]
         if (r?.state === 'failed') throw new Error(r.error ?? 'Export failed')
         setVersion(r?.version ?? 1)
         setPct(100)
       } catch (e) {
         setError((e as Error).message)
         setPct(-1)
-      } finally {
-        clearInterval(timer.current)
       }
       return
     }

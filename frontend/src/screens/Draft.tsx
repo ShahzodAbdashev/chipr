@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Logo, Icon } from '../ui'
-import { getTimeline, mmss, projectPatch, startRender, waitRender, type Report } from '../api'
+import { getTimeline, mmss, projectPatch, span, startRender, waitRender, type Report } from '../api'
 import { useStore, type Edit, type Decision, type Project } from '../store'
 import { rows, seekTo, type Group } from '../review'
 import type { ApiTimeline } from '../timeline'
@@ -77,27 +77,35 @@ function GroupRow({ g, dec, open, cur, onToggle, onDecide, onFocus, jump, childr
 
 const NOTE: Record<string, string> = { forgot: 'Forgot to say', move: 'Better earlier', rerecord: 'Re-record' }
 
-function ReportPanel({ r }: { r?: Report }) {
+// A time in the report: click plays the original there (report times are in the original's time).
+function At({ t, end, onSeek }: { t: number; end?: number | null; onSeek: (t: number) => void }) {
+  return <button className="mono dr-at" title="Play the original here" onClick={() => onSeek(t)}>{span(t, end)}</button>
+}
+
+function ReportPanel({ r, onSeek }: { r?: Report; onSeek: (t: number) => void }) {
   if (!r) return <p className="dr-hint dr-report__empty">No report yet. It needs a transcript and the AI step.</p>
   const q = r.quality
+  const len = r.length
   return (
     <div className="dr-report">
       {!!r.degraded?.length && <p role="alert" className="error">Failed: {r.degraded.join(', ')}. This draft has only the basic cuts. Upload again later for the full edit.</p>}
       {q && <section><span className="dr-label">Quality · {q.overall}/100</span>
         {q.audio && <p className="dr-hint">Sound {q.audio.score}/100 · {q.audio.issues.join(', ') || 'clean'}</p>}
         <p className="dr-hint">Picture {q.video.score}/100 · {q.video.issues.join(', ') || 'fine'}</p></section>}
-      {r.length && <section><span className="dr-label">Length</span>
-        <p className="dr-hint">{mmss(r.length.raw)} → {mmss(r.length.draft)} · {Math.round(r.length.saved)} s shorter</p></section>}
+      {len && <section><span className="dr-label">Length</span>
+        <p className="dr-hint">{mmss(len.raw)} → {mmss(len.draft)} · {Math.round(len.saved)} s shorter</p>
+        {len.recommended != null && <p className="dr-hint">Recommended {mmss(len.recommended)} · {len.why}</p>}
+        {len.parts?.map((x, i) => <p key={x.start} className="dr-hint">Part {i + 1} <At t={x.start} end={x.end} onSeek={onSeek} /> {x.title}</p>)}</section>}
       {r.topic && <section><span className="dr-label">Topic</span><p>{r.topic}</p>
         {r.title && <p className="dr-hint">Title · {r.title}</p>}{r.description && <p className="dr-hint">{r.description}</p>}</section>}
       {!!r.chapters?.length && <section><span className="dr-label">Chapters</span>
-        {r.chapters.map((c) => <p key={c.at} className="dr-hint"><span className="mono">{mmss(c.at)}</span> {c.title}</p>)}</section>}
+        {r.chapters.map((c) => <p key={c.at} className="dr-hint"><At t={c.at} onSeek={onSeek} /> {c.title}</p>)}</section>}
       {r.format?.main && <section><span className="dr-label">Format · {r.format.main}</span><p className="dr-hint">{r.format.why}</p>
-        {r.format.clips.map((c) => <p key={c.start} className="dr-hint"><span className="mono">{mmss(c.start)}–{mmss(c.end)}</span> {c.why}</p>)}</section>}
+        {r.format.clips.map((c) => <p key={c.start} className="dr-hint"><At t={c.start} end={c.end} onSeek={onSeek} /> {c.why}</p>)}</section>}
       {!!r.notes?.length && <section><span className="dr-label">Things you may have missed</span>
-        {r.notes.map((n, i) => <p key={i} className="dr-hint"><span className="mono">{mmss(n.t)}</span> {NOTE[n.type] ?? 'Note'} · {n.text}</p>)}</section>}
+        {r.notes.map((n, i) => <p key={i} className="dr-hint"><At t={n.t} onSeek={onSeek} /> {NOTE[n.type] ?? 'Note'} · {n.text}</p>)}</section>}
       {!!r.suggestions?.length && <section><span className="dr-label">Suggestions</span>
-        {r.suggestions.map((x, i) => <p key={i} className="dr-hint">{x.at != null && <span className="mono">{mmss(x.at)} </span>}{x.text}</p>)}</section>}
+        {r.suggestions.map((x, i) => <p key={i} className="dr-hint">{x.at != null && <><At t={x.at} end={x.end} onSeek={onSeek} /> </>}{x.text}</p>)}</section>}
     </div>
   )
 }
@@ -116,6 +124,8 @@ export default function Draft() {
   const [tab, setTab] = useState<'edits' | 'report'>('edits')
   const [dirty, setDirty] = useState(false)
   const [rendering, setRendering] = useState(false)
+  const [renderPct, setRenderPct] = useState(0)
+  const [pending, setPending] = useState<{ t: number } | null>(null)
   const [renderError, setRenderError] = useState('')
   const [reviewFirst, setReviewFirst] = useState(true)
   const [open, setOpen] = useState<Set<string>>(new Set())
@@ -136,10 +146,11 @@ export default function Draft() {
   const rerender = async () => {
     if (!project.projectId || rendering) return
     setRendering(true)
+    setRenderPct(0)
     setRenderError('')
     try {
       await startRender(project.projectId, 'draft')
-      const p = await waitRender(project.projectId, 'draft')
+      const p = await waitRender(project.projectId, 'draft', setRenderPct)
       setProject(projectPatch(p))
       if (p.renders?.draft?.state === 'failed') setRenderError(p.renders.draft.error ?? 'Render failed')
       else setDirty(false)
@@ -151,6 +162,16 @@ export default function Draft() {
   }
 
   const after = view === 'after'
+  // report times are in the original's time: show the original and jump there (once it has loaded)
+  const seek = (t: number) => { setView('before'); setPending({ t }) }
+  const applySeek = () => {
+    const v = vid.current
+    if (!v || !pending || v.readyState < 1) return
+    v.currentTime = pending.t
+    v.scrollIntoView?.({ block: 'nearest' })
+    setPending(null)
+  }
+  useEffect(applySeek, [pending])
   const total = toSec(after ? project.draftDuration : project.rawDuration)
   const cap = toSec(project.draftDuration)
 
@@ -265,7 +286,7 @@ export default function Draft() {
           <div className={`dr-frame dr-frame--${view}`}>
             {project.previewUrl ? (
               <video ref={vid} key={after ? project.previewUrl : project.originalUrl} className="dr-frame__video"
-                src={after ? project.previewUrl : project.originalUrl} controls preload="metadata" />
+                src={after ? project.previewUrl : project.originalUrl} controls preload="metadata" onLoadedMetadata={applySeek} />
             ) : after ? (
               <>
                 <div className="dr-frame__pop"><span>REST API</span></div>
@@ -323,8 +344,8 @@ export default function Draft() {
             {saveError && <span className="dr-hint error" role="alert">{saveError}</span>}
             <span className="dr-sr" role="status">{said}</span>
             {live && <div className="dr-aside__row">
-              <span className="dr-hint" role={renderError ? 'alert' : 'status'}>{rendering ? 'Rendering the new draft…' : renderError ? `Render failed · ${renderError}` : stale ? 'Your changes are not in the video yet' : `Draft ${project.draft?.version ?? 1} · ${project.draftDuration}`}</span>
-              <button className="btn btn--sm btn--primary" disabled={!stale || rendering} onClick={rerender}>{rendering ? 'Rendering…' : 'Update draft'}</button>
+              <span className="dr-hint" role={renderError ? 'alert' : 'status'}>{rendering ? `Rendering the new draft… ${renderPct}%` : renderError ? `Render failed · ${renderError}` : stale ? 'Your changes are not in the video yet' : `Draft ${project.draft?.version ?? 1} · ${project.draftDuration}`}</span>
+              <button className="btn btn--sm btn--primary" disabled={!stale || rendering} onClick={rerender}>{rendering ? `Rendering… ${renderPct}%` : 'Update draft'}</button>
             </div>}
             {live && <div role="tablist" aria-label="Edits or report" className="dr-seg dr-tabs">
               <button role="tab" id="dr-tab-edits" aria-controls="dr-panel" aria-selected={tab === 'edits'} className={tab === 'edits' ? 'is-on' : ''} onClick={() => setTab('edits')}>Edits</button>
@@ -332,7 +353,7 @@ export default function Draft() {
             </div>}
           </div>
           <div id="dr-panel" className="dr-panel" role={live ? 'tabpanel' : undefined} aria-labelledby={live ? `dr-tab-${tab}` : undefined}>
-          {tab === 'report' ? <ReportPanel r={project.report} /> : <>
+          {tab === 'report' ? <ReportPanel r={project.report} onSeek={seek} /> : <>
           {anims >= animCap && <div className="dr-banner">
             <Icon.Info width={18} height={18} className="dr-banner__icon" />
             <div className="dr-banner__body">

@@ -71,3 +71,5 @@ async def test_enhance_explains_visually_and_writes_report(run):
     assert any(o.kind in ("steps", "flow") and o.start <= words[steps[-1]]["end"] and o.end >= words[steps[0]]["start"]
                for o in anims), "no steps/flow card on the listed steps"
     assert report["topic"] and report["title"]
+    assert report["suggestions"], "no suggestions"
+    assert all(s["end"] >= s["at"] for s in report["suggestions"] if s["at"] is not None), "bad suggestion range"

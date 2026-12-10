@@ -104,7 +104,7 @@ def test_report_turns_word_numbers_into_seconds():
                         "format": {"main": "both", "clips": [{"from": 5, "to": 7, "why": "hook"}]}}, WORDS)
     assert r["chapters"] == [{"at": 8.0, "title": "Router"}]
     assert r["format"]["clips"] == [{"start": 5.0, "end": 7.6, "why": "hook"}]
-    assert r["suggestions"] == [{"at": None, "text": "Add captions"}]
+    assert r["suggestions"] == [{"at": None, "end": None, "text": "Add captions"}]
 
 
 def test_user_text_never_shows_word_numbers():
@@ -155,7 +155,7 @@ def test_voice_chain_fixes_only_what_was_measured():
     assert not any(f.startswith(("afftdn", "equalizer", "adeclip")) for f in clean) and why == ["voice leveled"]
     noisy, why = quality.voice_chain({"noise_db": -40, "hum": True, "clipped": True})
     assert any(f.startswith("afftdn=nr=20") for f in noisy) and "adeclip" in noisy and len(why) == 4
-    assert quality.quality_report({"width": 640, "height": 360}, {"noise_db": -40}, 40)["overall"] < 70
+    assert quality.quality_report({"width": 640, "height": 360}, {"noise_db": -40}, {"brightness": 40})["overall"] < 70
 
 
 def test_list_card_dims_left_half_in_16x9_whole_frame_in_9x16():
@@ -208,3 +208,37 @@ def test_caption_lines_never_overlap():
     assert len(spans) == 9 and all(b <= c for (_, b), (c, _) in pairwise(spans))
     assert spans[6] == (1.8, 2.12)  # was 1.8-2.23, over "keyingi" from 2.12
     assert spans[-1][1] == pytest.approx(3.05)  # the very last word still lingers 0.15 s
+
+
+def test_suggestions_carry_a_time_range_to_seek_to():
+    r = planner.report({"suggestions": [{"from": 5, "to": 7, "text": "Re-record the API part"},
+                                        {"at": 2, "text": "old shape"}, {"from": 5, "to": 1, "text": "bad to"}]}, WORDS)
+    assert r["suggestions"] == [{"at": 5.0, "end": 7.6, "text": "Re-record the API part"},
+                                {"at": 2.0, "end": 2.6, "text": "old shape"}, {"at": 5.0, "end": 5.6, "text": "bad to"}]
+
+
+def test_measured_problems_become_timed_suggestions_and_issues():
+    audio = {"lufs": -18, "clipped": True, "clips": [[130.0, 160.0]]}
+    picture = {"brightness": 120, "blur": 5.0, "dark": [[10.0, 20.0]], "blurry": [[300.0, 305.0]]}
+    s = quality.suggestions(audio, picture)
+    assert [(x["at"], x["end"]) for x in s] == [(10.0, 20.0), (130.0, 160.0), (300.0, 305.0)]
+    assert s[1]["text"].startswith("Re-record 02:10–02:40")
+    assert "distorted, too-loud peaks at 02:10–02:40" in quality.audio_score(audio)[1]
+    v, issues = quality.video_score({"width": 1280, "height": 720}, picture)
+    assert issues == ["dark at 00:10–00:20", "out of focus at 05:00–05:05"] and v == 80
+    assert quality.video_score({"width": 1280, "height": 720}, {"blur": 9.5})[1] == ["picture is out of focus or soft"]
+    assert quality.suggestions(None, {}) == []
+
+
+def test_recommended_length_per_platform_and_parts_for_long_lessons():
+    assert quality.recommended_length(300, 400, "youtube", [])["recommended"] == 300
+    assert quality.recommended_length(300, 400, "reels", [])["recommended"] == 60
+    assert quality.recommended_length(60, 80, "reels", [])["recommended"] == 60
+    chapters = [{"at": 0.0, "title": "Kirish"}, {"at": 500.0, "title": "Router"}, {"at": 1190.0, "title": "Handler"},
+                {"at": 1700.0, "title": "Test"}]
+    r = quality.recommended_length(1700, 2000, "youtube", chapters)  # 28 min draft -> 3 parts of ~9.4 min
+    assert r["recommended"] == pytest.approx(566.67, abs=0.01) and "3 parts" in r["why"]
+    assert r["parts"] == [{"start": 0.0, "end": 500.0, "title": "Kirish"}, {"start": 500.0, "end": 1190.0, "title": "Router"},
+                          {"start": 1190.0, "end": 2000.0, "title": "Handler"}]
+    r = quality.recommended_length(1700, 2000, "youtube", [])
+    assert r["parts"] == [] and "add chapters" in r["why"]

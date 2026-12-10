@@ -99,6 +99,8 @@
 .dr-report p { margin: 0; font-size: 14px; line-height: 20px; }
 .dr-report .dr-hint { font-size: 13px; line-height: 19px; }
 .dr-report__empty { padding: 16px 20px; }
+.dr-at { padding: 0; border: 0; background: none; color: var(--color-accent); font-size: inherit; cursor: pointer; }
+.dr-at:hover { text-decoration: underline; }
 .dr-card--applied .dr-card__state { color: var(--color-fg-muted); }
 
 /* review list: tools, groups, the current card (J/K) */

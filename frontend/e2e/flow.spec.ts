@@ -2,13 +2,14 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 
-// 8 s test lesson: silence, tone ("speech"), a 1.5 s pause, tone, silence. No transcript: rule cuts + render only.
+// 8 s test lesson: silence, tone ("speech"), a 1.5 s pause, tone, silence; the picture is dark from 4 s.
+// No transcript: rule cuts + render only.
 function makeLesson(): string {
   mkdirSync('e2e/.tmp', { recursive: true })
   const out = 'e2e/.tmp/lesson.mp4'
   const tone = 'if(between(t\\,1.5\\,3.5)+between(t\\,5\\,7)\\,0.4*sin(2*PI*330*t)\\,0)'
   execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25:duration=8',
-    '-f', 'lavfi', '-i', `aevalsrc=${tone}:s=48000:d=8`, '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', out])
+    '-f', 'lavfi', '-i', `aevalsrc=${tone}:s=48000:d=8`, '-vf', "eq=brightness=-0.6:enable='gte(t,4)'", '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', out])
   return out
 }
 
@@ -90,6 +91,13 @@ test('upload → analyze → review → update draft → report → export', asy
   await page.getByRole('tab', { name: 'Report' }).click()
   await expect(page.getByText(/Quality · \d+\/100/)).toBeVisible()
   await expect(page.getByText(/s shorter/)).toBeVisible()
+  await expect(page.getByText(/Recommended \d\d:\d\d · Fits one video/)).toBeVisible()
+  // a measured problem is a timed suggestion: its time plays the original there (#37)
+  await expect(page.getByText(/is dark: brighten it/)).toBeVisible()
+  await page.getByRole('button', { name: '00:04–00:08' }).click()
+  await expect(video).toHaveAttribute('src', /proxy\.mp4$/)
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 30_000 }).toBeGreaterThan(3.5)
+  await page.getByRole('button', { name: 'After' }).click()
   await page.screenshot({ path: 'e2e/.shots/report.png' })
 
   // Pro mode: the same project on a timeline, in draft time

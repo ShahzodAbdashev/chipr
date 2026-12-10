@@ -127,13 +127,47 @@ def parse_brightness(text: str) -> float | None:
     return sum(ys) / len(ys) if ys else None
 
 
-async def visual_signals(proxy: Path) -> tuple[list[float], float | None]:
-    """One pass at 2 small frames/s: motion per second + average brightness (0-255)."""
+def per_sec_mean(text: str, key: str) -> list[float | None]:
+    """Mean of one metadata value per whole second (None for a second without frames)."""
+    per: dict[int, list[float]] = {}
+    for t, kv in _frames(text):
+        if key in kv:
+            per.setdefault(int(t), []).append(kv[key])
+    return [sum(v) / len(v) if (v := per.get(i)) else None for i in range(max(per, default=-1) + 1)]
+
+
+def runs(flags: list[bool], min_s: int = 3, gap: int = 2) -> list[list[float]]:
+    """Seconds where flag is set -> [[start, end]] ranges at least min_s long; gaps up to `gap` s are bridged."""
+    out: list[list[float]] = []
+    for i, f in enumerate(flags):
+        if not f:
+            continue
+        if out and i - out[-1][1] <= gap:
+            out[-1][1] = i + 1
+        else:
+            out.append([i, i + 1])
+    return [[float(a), float(b)] for a, b in out if b - a >= min_s]
+
+
+# ponytail: absolute thresholds checked on a few videos only (blurdetect: sharp lesson ~5, gblur sigma 4 ~9)
+DARK_Y, BLUR = 60, 8.0
+
+
+async def visual_signals(proxy: Path) -> tuple[list[float], dict]:
+    """One pass at 2 frames/s: motion per second, and the picture: average brightness (0-255) and blur
+    (ffmpeg blurdetect at up to 640 px wide; higher = softer), plus dark and blurry stretches."""
     out, _ = await _run(
         "ffmpeg", "-v", "error", "-i", str(proxy), "-an",
-        "-vf", "fps=2,scale=160:-2,signalstats,select='gte(scene,0)',metadata=print:file=-", "-f", "null", "-",
+        "-vf", "fps=2,scale='min(640,iw)':-2,blurdetect,scale=160:-2,signalstats,select='gte(scene,0)',"
+               "metadata=print:file=-", "-f", "null", "-",
     )
-    return parse_motion(out), parse_brightness(out)
+    y, blur = per_sec_mean(out, "signalstats.YAVG"), per_sec_mean(out, "blur")
+    seen = [b for b in blur if b is not None]
+    return parse_motion(out), {
+        "brightness": parse_brightness(out), "blur": round(sum(seen) / len(seen), 2) if seen else None,
+        "dark": runs([v is not None and v < DARK_Y for v in y]),
+        "blurry": runs([v is not None and v > BLUR for v in blur]),
+    }
 
 
 Face = tuple[float, float, float] | None  # centre x, centre y, width; all 0-1 of the frame
@@ -199,8 +233,16 @@ def _db(x: float | None) -> float | None:
     return max(-99.0, min(99.0, x))
 
 
+async def clipped_seconds(audio: Path) -> list[bool]:
+    """Per whole second: did the recorder clip (several samples at full scale)?"""
+    out, _ = await _run("ffmpeg", "-v", "error", "-i", str(audio), "-af",
+                        "asetnsamples=n=48000,astats=metadata=1:reset=1,ametadata=print:file=-", "-f", "null", "-")
+    return [kv.get("astats.Overall.Peak_level", -99) > -0.1 and kv.get("astats.Overall.Peak_count", 0) > 4
+            for _, kv in _frames(out)]
+
+
 async def measure_audio(audio: Path, silences: list[tuple[float, float]]) -> dict:
-    """Loudness, clipping, noise floor and 50 Hz hum. Noise is measured in the longest pause."""
+    """Loudness, clipping (and where), noise floor and 50 Hz hum. Noise is measured in the longest pause."""
     _, err = await _run("ffmpeg", "-hide_banner", "-i", str(audio), "-af", "loudnorm=print_format=json", "-f", "null", "-")
     ln = json.loads(err[err.rfind("{"): err.rfind("}") + 1])
     whole = await _stats(audio, "")
@@ -210,8 +252,10 @@ async def measure_audio(audio: Path, silences: list[tuple[float, float]]) -> dic
         # many samples at full scale = the recorder clipped
         "clipped": (whole.get("Peak level dB", -99) > -0.1 and whole.get("Peak count", 0) > 20)
         or whole.get("Flat factor", 0) > 5,
-        "noise_db": None, "hum": False,
+        "noise_db": None, "hum": False, "clips": [],
     }
+    if m["clipped"]:
+        m["clips"] = runs(await clipped_seconds(audio), min_s=1)
     quiet = max(silences, key=lambda s: s[1] - s[0], default=None)
     if quiet and quiet[1] - quiet[0] >= 0.4:
         a, d = quiet[0] + 0.05, min(5.0, quiet[1] - quiet[0] - 0.1)
