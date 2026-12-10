@@ -17,6 +17,10 @@ Keep/Undo is saved, and `Update draft` renders the next draft with the decisions
 - `draft-order` `To review first` (on by default): suggestions, then applied edits under 80% sure, then the rest.
 - `draft-seek` clicking a card (or its time) jumps the player to 2 s before the edit, in draft time.
 - `draft-keys` `J`/`K` next/previous card, `Y` keep, `U` undo (not while typing).
+- `draft-edit` `Edit: <title>` on a real card opens an inline form: `Start` / `End` (mm:ss.s, source time, −/+ 0.1 s,
+  `Play from here`), and for animations one box per text slot (list items one each). Enter saves, Esc cancels.
+  Saved = `PATCH /ops/{id}` with start/end/params: the server snaps cuts to word edges, keeps the AI original, sets
+  `Kept`; the card shows `Edited`, `Reset to AI` puts the original back. 422 detail shows inline (role=alert).
 
 ## How to get to it (user POV)
 
@@ -33,6 +37,11 @@ Preconditions:
 - **Undo a cut.** Find the first card whose text starts with `Cut` and contains `Applied`, click its `Undo`; the card
   says `Undone`. Keep the first `To review` card; it says `Kept`. `Your changes are not in the video yet` appears.
 - **Side effect.** `select count(*) from decision_log` grows by one per click.
+- **Edit a cut (feature `user-edits`).** On an applied cut card `Edit:` → `End` +1.5 s → Enter; the card says `Edited`,
+  `edit_op` has `edited` and the moved (snapped) end; `Update draft` → the draft duration changes. `Reset to AI` →
+  `Edited` gone, op `original` null.
+- **Edit an animation text.** `Edit:` on an animation card, change its first text box, `Save` → `Edited` + `Kept`,
+  the op params have the text; after `Update draft` it is in the draft ASS unless `animations_dropped` names it.
 - **Update.** Click `Update draft`; src becomes `draft.mp4?v=2` and the duration is longer than Draft 1 by the undone
   cut (seed: undo the 1.8 s silent intro, 40.6 s → 42.4 s).
 
@@ -51,4 +60,5 @@ Preconditions:
 - Card buttons are named `Keep: <title>` / `Undo: <title>`: match with `/^Keep/`, `/^Undo/` (a title may contain "keep").
 - Open every group before matching cards to ops.
 - Keeping only an animation does not change duration; prove the render with an undone cut.
-- `Change`, the `Tell the AI what to change` chat and `Make Reels version` are not wired yet (issue #3).
+- The demo `Change` button (mock project only) and the `Tell the AI what to change` chat are not wired (issue #3); `Edit` is the real one.
+- Pin a card for an op with `article[data-nav="<op_id>"]`.

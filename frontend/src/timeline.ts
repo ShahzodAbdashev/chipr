@@ -2,7 +2,9 @@
 import { mmss, toEdit, type ApiOp } from './api'
 
 export interface Seg { start: number; end: number; rate: number; zoom: number; out_start: number }
-export interface ApiTimeline { duration: number; segs: Seg[]; lines: { text: string; start: number; end: number }[] }
+export interface ApiTimeline { duration: number; segs: Seg[]; lines: Line[] }
+/** Caption line in draft time; words: transcript word numbers + (edited) text, hidden words left out */
+export interface Line { text: string; start: number; end: number; words?: { i: number; w: string }[] }
 
 export type Kind = 'cap' | 'anim' | 'vid' | 'cut' | 'voice'
 export interface Clip { id: string; label: string; start: number; end: number; opId?: string; off?: boolean } // off: not in the video

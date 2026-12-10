@@ -29,7 +29,8 @@ the `feature` checks for its end state, and the other kinds that touch it. Known
 ## Features
 
 - [Upload and analyze](./upload-analyze.md): upload, live progress, the pipeline finishes into a draft.
-- [Draft review](./draft-review.md): AI edits with reasons, before/after, keep/undo, Update draft.
+- [Draft review](./draft-review.md): AI edits with reasons, before/after, keep/undo, edit range/text, Update draft.
+- [Captions](./captions.md): fix wrong caption words, one box per word.
 - [Report](./report.md): quality score, length saved, AI title/topic/chapters/suggestions.
 - [Pro editor](./pro-editor.md): timeline of the real project, click-to-seek, keep/undo there.
 - [Export](./export.md): 16:9 and 9:16 (face-centred) mp4 downloads and the .srt.

@@ -247,8 +247,18 @@ async function feature() {
   })
   await check(K, 'pro-editor: Undo in Selected edit + Update draft renders Draft 3', null, async () => {
     const all = page.locator('.ed-clip--cut') // pin by index: a :not(.is-off) filter would jump to the next clip
-    // the last one: thin cut marks in the middle sit under the video segments' edges and do not take clicks
-    const clip = all.nth(await all.evaluateAll((els) => els.findLastIndex((e) => !e.classList.contains('is-off'))))
+    // #52: a thin cut mark in the middle takes a click (12 px hit area). The middle applied cut whose centre no later
+    // mark covers (cuts next to each other collapse to one point in draft time; the later one is on top there)
+    const i = await all.evaluateAll((els) => {
+      const box = els.map((e) => e.getBoundingClientRect())
+      const ok = els.map((e, k) => !e.classList.contains('is-off') && !box.slice(k + 1).some((b) => {
+        const x = box[k].left + box[k].width / 2
+        return b.left - 3 <= x && x <= b.right + 3 // the later mark's hit area is at least 12 px around a 6 px mark
+      }) ? k : -1).filter((k) => k >= 0)
+      return ok[Math.floor(ok.length / 2)] ?? -1
+    })
+    if (i < 0) throw blocked('no applied cut mark on the timeline')
+    const clip = all.nth(i)
     const label = await clip.getAttribute('aria-label')
     await clip.click()
     await page.getByLabel('Selected edit').getByRole('button', { name: 'Undo' }).click()
@@ -257,8 +267,9 @@ async function feature() {
     if (!op) throw new Error(`no op saved as undo for "${label}"`)
     await page.getByRole('region', { name: 'Timeline' }).getByRole('button', { name: 'Update draft' }).click()
     await expect(page.locator('video')).toHaveAttribute('src', /draft\.mp4\?v=3$/, { timeout: 300_000 })
-    return `undid ${op.op_id} "${label}", draft v3`
+    return `undid cut ${i + 1}/${await all.count()} ${op.op_id} "${label}", draft v3`
   })
+  await userEdits(page)
   async function exportAs(target, button, file) {
     await page.getByRole('button', { name: target }).click()
     await page.getByRole('button', { name: button }).click()
@@ -287,6 +298,89 @@ async function feature() {
   })
 }
 
+// User edits (features/draft-review.md "Edit an AI edit", features/captions.md): change what the AI made, through the
+// Draft screen; each proven by Update draft and the files or ops it changes. Leaves the page on the Draft.
+async function userEdits(page) {
+  const K = 'feature'
+  const video = page.locator('video')
+  const cardOf = (opId) => page.locator(`article[data-nav="${opId}"]`)
+  const update = async () => { // Update draft, wait for the next version; returns the new duration
+    const v = Number((await video.getAttribute('src')).match(/v=(\d+)/)[1])
+    await page.getByRole('button', { name: 'Update draft' }).click()
+    await expect(video).toHaveAttribute('src', new RegExp(`draft\\.mp4\\?v=${v + 1}$`), { timeout: 300_000 })
+    await expect.poll(() => video.evaluate((x) => x.readyState), { timeout: 30_000 }).toBeGreaterThan(0)
+    return video.evaluate((x) => x.duration)
+  }
+  const srt = async () => (await fetch(`${API}/api/projects/${S.id}/media/draft.srt?t=${Date.now()}`)).text()
+  const openGroups = async () => { for (const t of await page.locator('.dr-group__toggle[aria-expanded="false"]').all()) await t.click() }
+  const fmtT = (s) => `${mmss(s)}.${Math.floor((s % 1) * 10)}`
+  let cutId = ''
+  await check(K, 'user-edits: edit a cut end -> saved as edited, Update draft changes the draft duration', null, async () => {
+    await draftPage()
+    await openGroups()
+    const p = await project(S.id)
+    const cut = p.ops.find((o) => o.kind === 'cut' && o.decision !== 'undo' && (o.mode === 'auto' || o.decision === 'keep') && o.end - o.start > 0.3)
+    if (!cut) throw blocked('no applied cut to edit')
+    cutId = cut.op_id
+    const d1 = await video.evaluate((x) => x.duration)
+    const card = cardOf(cut.op_id)
+    await card.getByRole('button', { name: /^Edit:/ }).click()
+    await card.getByLabel('End', { exact: true }).fill(fmtT(cut.end + 1.5)) // cut 1.5 s more
+    await card.getByLabel('End', { exact: true }).press('Enter')
+    await expect(card).toContainText('Edited')
+    const op = await waitFor(async () => (await project(S.id)).ops.find((o) => o.op_id === cut.op_id), (o) => o.edited, 10_000, 'op edited')
+    if (op.end <= cut.end) throw new Error(`end not moved: ${cut.end} -> ${op.end}`)
+    const d2 = await update()
+    if (Math.abs(d2 - d1) < 0.2) throw new Error(`draft duration did not change: ${d1} -> ${d2}`)
+    return `${cut.op_id} end ${cut.end} -> ${op.end} (snapped), draft ${d1.toFixed(1)} s -> ${d2.toFixed(1)} s`
+  })
+  await check(K, 'user-edits: Reset to AI restores the cut', null, async () => {
+    if (!cutId) throw blocked('the cut edit did not run')
+    const card = cardOf(cutId)
+    await card.getByRole('button', { name: 'Reset to AI' }).click()
+    await expect(card).not.toContainText('Edited')
+    const op = (await project(S.id)).ops.find((o) => o.op_id === cutId)
+    if (op.edited || op.original) throw new Error(`still edited: ${JSON.stringify(op)}`)
+    return `${cutId} back to ${op.start}–${op.end}`
+  })
+  await check(K, 'user-edits: edit an animation text -> op params and the rendered draft have it', null, async () => {
+    await openGroups()
+    const p = await project(S.id)
+    const anim = p.ops.find((o) => !['cut', 'speed', 'reframe', 'voice', 'captions', 'emphasis'].includes(o.kind))
+    if (!anim) throw (LLM ? new Error('no animation op') : blocked('needs AI (launched --no-ai)'))
+    const card = cardOf(anim.op_id)
+    await card.getByRole('button', { name: /^Edit:/ }).click()
+    const text = `Chipr ${randomBytes(2).toString('hex')}`
+    await card.getByRole('form').locator('input:not([inputmode])').first().fill(text)
+    await card.getByRole('button', { name: 'Save' }).click()
+    await expect(card).toContainText('Edited')
+    await expect(card).toContainText('Kept')
+    const op = (await project(S.id)).ops.find((o) => o.op_id === anim.op_id)
+    if (!JSON.stringify(op.params).includes(text)) throw new Error(`params do not have "${text}": ${JSON.stringify(op.params)}`)
+    await update()
+    const ass = execSync(`grep -rl --include='*.ass' -e ${JSON.stringify(text)} ${JSON.stringify(DATA)} || true`).toString().trim()
+    const dropped = (await project(S.id)).renders.draft.animations_dropped?.find((d) => d.op_id === anim.op_id)
+    return `${anim.kind} ${anim.op_id} params have "${text}"; ${ass ? 'in the draft ASS' : dropped ? `left out of the render: ${dropped.why}` : 'not found in an ASS file'}`
+  })
+  await check(K, 'captions: fix a caption word -> draft.srt has the fixed word after Update draft', null, async () => {
+    await page.getByRole('tab', { name: 'Captions' }).click()
+    const line = page.locator('.ef-line').filter({ has: page.getByRole('button', { name: /^Edit caption/ }) }).first()
+    if (!(await line.count())) throw blocked('no caption lines with words (no transcript?)')
+    await line.getByRole('button', { name: /^Edit caption/ }).click()
+    const word = line.getByRole('textbox').first()
+    const was = await word.inputValue()
+    const fixed = `Tuzatildi${randomBytes(2).toString('hex')}`
+    await word.fill(fixed)
+    await word.press('Enter')
+    await expect(line).toContainText(fixed)
+    await update()
+    const text = await srt()
+    if (!text.includes(fixed)) throw new Error(`draft.srt has no "${fixed}"`)
+    await page.getByRole('tab', { name: 'Edits' }).click()
+    return `"${was}" -> "${fixed}" in draft.srt`
+  })
+}
+
 // ---------- integration: the contract between the layers
 function tsFields(file, name) { // `interface Name { a: T; b?: U }` -> [{f, opt, type}], nested {...} flattened to T
   const src = readFileSync(file, 'utf8')
@@ -301,7 +395,7 @@ function tsFields(file, name) { // `interface Name { a: T; b?: U }` -> [{f, opt,
 }
 function typeOk(v, type) {
   return type.split('|').map((t) => t.trim()).some((t) =>
-    (t === 'null' && v === null) || (t === 'number' && typeof v === 'number') || (t === 'string' && typeof v === 'string') ||
+    (t === 'null' && v === null) || (t === 'number' && typeof v === 'number') || (t === 'string' && typeof v === 'string') || (t === 'boolean' && typeof v === 'boolean') ||
     (/^'.*'$/.test(t) && v === t.slice(1, -1)) || (t.endsWith('[]') && Array.isArray(v)) ||
     (/^[A-Z]/.test(t) && !t.endsWith('[]') && v !== null && typeof v === 'object' && !Array.isArray(v)))
 }
@@ -328,7 +422,8 @@ async function integration() {
     await readyProject()
     const tl = await api(`/api/projects/${S.id}/timeline`)
     const bad = [...contract(tl, 'src/timeline.ts', 'ApiTimeline', 'timeline'),
-      ...tl.segs.flatMap((s, i) => contract(s, 'src/timeline.ts', 'Seg', `segs[${i}]`))]
+      ...tl.segs.flatMap((s, i) => contract(s, 'src/timeline.ts', 'Seg', `segs[${i}]`)),
+      ...tl.lines.flatMap((l, i) => contract(l, 'src/timeline.ts', 'Line', `lines[${i}]`))]
     if (bad.length) throw new Error(bad.slice(0, 6).join('; '))
     return `${tl.segs.length} segs, ${tl.lines.length} lines, ${tl.duration} s`
   })

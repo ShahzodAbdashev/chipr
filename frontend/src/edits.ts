@@ -1,0 +1,71 @@
+// User edits of AI ops and captions: time fields, template slots, change/reset bodies, caption word edits. Pure, unit-tested.
+import type { ApiOp, OpChange } from './api'
+
+type Params = ApiOp['params']
+
+/** 65.25 -> "01:05.3" (tenths) */
+export function fmtT(s: number): string {
+  const d = Math.round(Math.max(0, s) * 10)
+  return `${String(Math.floor(d / 600)).padStart(2, '0')}:${String(Math.floor((d % 600) / 10)).padStart(2, '0')}.${d % 10}`
+}
+
+/** "1:05.3", "01:05", "65.3" -> seconds; undefined if it is not a time */
+export function parseT(v: string): number | undefined {
+  const m = v.trim().match(/^(?:(\d+):)?(\d+(?:[.,]\d*)?)$/)
+  if (!m) return undefined
+  const sec = Number(m[2].replace(',', '.'))
+  if (m[1] != null && sec >= 60) return undefined
+  return Number(m[1] ?? 0) * 60 + sec
+}
+
+export const nudge = (v: string, by: number) => { const t = parseT(v); return t == null ? v : fmtT(t + by) }
+
+// Max text length per slot, as overlays.py TEMPLATES has it (the server checks again; this is the hint)
+export const MAX: Record<string, number> = {
+  'title.text': 32, 'term.term': 30, 'term.definition': 80, 'steps.heading': 32, 'steps.items': 42, 'compare.a': 22,
+  'compare.b': 22, 'compare.a_items': 30, 'compare.b_items': 30, 'number.value': 12, 'number.label': 40,
+  'flow.nodes': 18, 'note.text': 90, 'recap.heading': 32, 'recap.points': 50, 'emphasis.words': 20,
+}
+
+/** One input per text slot, one per list item. Numbers (emphasis zoom) are not text: left as they are. */
+export interface Field { key: string; i?: number; value: string; max?: number }
+export function fields(kind: string, params: Params): Field[] {
+  return Object.entries(params).flatMap(([key, v]): Field[] => {
+    const max = MAX[`${kind}.${key}`]
+    if (typeof v === 'string') return [{ key, value: v, max }]
+    if (Array.isArray(v)) return v.map((x, i) => ({ key, i, value: x, max }))
+    return []
+  })
+}
+
+/** The params with the field values written back */
+export function toParams(params: Params, fs: Field[]): Params {
+  const out: Params = { ...params }
+  for (const f of fs) {
+    if (f.i == null) out[f.key] = f.value
+    else out[f.key] = (out[f.key] as string[]).map((x, i) => (i === f.i ? f.value : x))
+  }
+  return out
+}
+
+/** What to PATCH: only the parts that changed. Time strings unchanged from the op's own are not sent
+ *  (they are rounded to tenths, sending them back would move the edge). Throws a plain message on bad input. */
+export function changeBody(op: ApiOp, start: string, end: string, fs: Field[]): OpChange {
+  const body: OpChange = {}
+  const s = start === fmtT(op.start) ? op.start : parseT(start)
+  const e = end === fmtT(op.end) ? op.end : parseT(end)
+  if (s == null || e == null) throw new Error('Times look like 01:05.3 (minutes:seconds)')
+  if (e <= s) throw new Error('The end must be after the start')
+  if (s !== op.start || e !== op.end) Object.assign(body, { start: s, end: e })
+  const p = toParams(op.params, fs)
+  if (JSON.stringify(p) !== JSON.stringify(op.params)) body.params = p
+  return body
+}
+
+/** Body that puts the AI's original back; undefined if the op was never edited */
+export const resetBody = (op: ApiOp): OpChange | undefined =>
+  op.edited && op.original ? { start: op.original.start, end: op.original.end, params: op.original.params } : undefined
+
+/** Caption line inputs -> only the words that changed ("" hides a word) */
+export const wordEdits = (words: { i: number; w: string }[], values: string[]) =>
+  words.flatMap((x, k) => (values[k].trim() === x.w ? [] : [{ i: x.i, w: values[k].trim() }]))

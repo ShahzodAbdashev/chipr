@@ -8,8 +8,14 @@ type P = Record<string, string | number | string[] | undefined>
 export interface ApiOp {
   op_id: string; agent: string; kind: string; start: number; end: number
   why: string; params: P; confidence: number; mode: 'auto' | 'proposed'; decision: 'keep' | 'undo' | null
+  edited?: boolean; original?: { start: number; end: number; params: P } | null // user changed it; the AI's version
 }
-export interface RenderState { state: 'queued' | 'rendering' | 'ready' | 'failed'; version?: number; duration?: number; error?: string; pct?: number }
+/** A user change of an op: source seconds (the server snaps cuts to word edges) and/or template params */
+export interface OpChange { start?: number; end?: number; params?: P }
+export interface RenderState {
+  state: 'queued' | 'rendering' | 'ready' | 'failed'; version?: number; duration?: number; error?: string; pct?: number
+  animations_dropped?: { op_id: string; kind: string; why: string }[] // left out at render: cut away, overlapping, over the cap
+}
 export interface Report {
   summary?: string; degraded?: string[]; topic?: string; title?: string; description?: string
   chapters?: { at: number; title: string }[]
@@ -79,6 +85,24 @@ export async function decideOp(id: string, opId: string, decision: 'keep' | 'und
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision }),
   })
   if (!r.ok) throw new Error(safeDetail(await r.text()) ?? `Not saved (${r.status})`)
+}
+
+// Change an op's range or text. Returns the op as saved (snapped, decision keep); 422 detail as the error message.
+export async function changeOp(id: string, opId: string, change: OpChange): Promise<ApiOp> {
+  const r = await fetch(`${API}/api/projects/${id}/ops/${opId}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change),
+  })
+  if (!r.ok) throw new Error(safeDetail(await r.text()) ?? `Not saved (${r.status})`)
+  return r.json()
+}
+
+// Fix caption words: i = transcript word number, w = new text ("" hides the word)
+export async function editWords(id: string, edits: { i: number; w: string }[]): Promise<number> {
+  const r = await fetch(`${API}/api/projects/${id}/words`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ edits }),
+  })
+  if (!r.ok) throw new Error(safeDetail(await r.text()) ?? `Not saved (${r.status})`)
+  return (await r.json()).changed
 }
 
 type Which = 'draft' | 'export' | 'export_916'
@@ -170,6 +194,7 @@ export function toEdit(op: ApiOp): Edit {
     applied: op.mode === 'auto',
     confidence: op.confidence,
     ...(WHOLE.has(op.kind) ? {} : { start: op.start, end: op.end }),
+    op,
     why: `${op.kind === 'cut' ? '' : op.why + ' · '}${op.mode === 'auto' ? `Applied automatically · ${sure}` : `Suggested · ${sure}, keep it to apply`}`,
   }
 }

@@ -2,12 +2,12 @@
 // the mock "Lesson 04" shows only when there is no project at all.
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { decideOp, getProject, projectPatch, type RenderState, type Report } from './api'
+import { changeOp, decideOp, getProject, projectPatch, toEdit, type ApiOp, type OpChange, type RenderState, type Report } from './api'
 
 export type Decision = 'keep' | 'undo' | undefined
 export type EditKind = 'Cut' | 'Animation' | 'Music' | 'Sound' | 'Captions'
 // applied: AI applied it, no review needed. start/end: source seconds (none for whole-video edits)
-export interface Edit { id: string; kind: EditKind; at: string; title: string; why: string; applied?: boolean; confidence?: number; start?: number; end?: number }
+export interface Edit { id: string; kind: EditKind; at: string; title: string; why: string; applied?: boolean; confidence?: number; start?: number; end?: number; op?: ApiOp }
 
 export const EDITS: Edit[] = [
   { id: 'c1', kind: 'Cut', at: '00:00–00:06', title: 'Trimmed the slow intro', why: 'Nothing happens in the first 6 seconds · viewers leave early' },
@@ -40,6 +40,8 @@ interface Store {
   setProject: (patch: Partial<Project>) => void
   /** Keep/undo edits. Shown at once, rolled back (and throws) if the server did not save them. */
   decide: (ids: string[], d: Decision) => Promise<void>
+  /** Change an op's range or text (real projects). Shown at once, then as the server saved it; rolled back (and throws) on failure. */
+  change: (opId: string, c: OpChange) => Promise<ApiOp>
 }
 
 const defaultProject: Project = {
@@ -95,8 +97,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     throw new Error(`Not saved · ${failed.length === 1 ? 'that change' : `${failed.length} changes`}, try again`)
   }
 
+  const change = async (opId: string, c: OpChange) => {
+    const id = now.current.projectId
+    const old = now.current.edits.find((e) => e.id === opId)
+    if (!id || !old?.op) throw new Error('Only a real project can be edited')
+    const before = now.current.decisions[opId]
+    const put = (e: Edit, d: Decision) => set((p) => ({ ...p, edits: p.edits.map((x) => (x.id === opId ? e : x)), decisions: { ...p.decisions, [opId]: d } }))
+    put(toEdit({ ...old.op, ...c, edited: true }), 'keep')
+    try {
+      const op = await changeOp(id, opId, c)
+      put(toEdit(op), op.decision ?? undefined)
+      return op
+    } catch (e) {
+      put(old, before)
+      throw e
+    }
+  }
+
   if (loading) return <p className="store-loading">Loading your project…</p>
-  return <Ctx.Provider value={{ project, setProject, decide }}>{children}</Ctx.Provider>
+  return <Ctx.Provider value={{ project, setProject, decide, change }}>{children}</Ctx.Provider>
 }
 
 export function useStore(): Store {
