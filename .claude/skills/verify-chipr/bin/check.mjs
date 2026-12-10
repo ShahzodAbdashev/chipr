@@ -391,7 +391,7 @@ function tsFields(file, name) { // `interface Name { a: T; b?: U }` -> [{f, opt,
   i = src.indexOf('{', i)
   let depth = 0, j = i
   for (; j < src.length; j++) { if (src[j] === '{') depth++; if (src[j] === '}' && --depth === 0) break }
-  let body = src.slice(i + 1, j)
+  let body = src.slice(i + 1, j).replace(/\/\/[^\n]*/g, '') // comments are not part of the type
   while (/\{[^{}]*\}/.test(body)) body = body.replace(/\{[^{}]*\}/g, 'T')
   return [...body.matchAll(/(\w+)(\??):\s*([^;\n]+)/g)].map(([, f, opt, type]) => ({ f, opt: !!opt, type: type.trim() }))
 }
@@ -468,7 +468,8 @@ async function integration() {
       const ui = t.match(/Kept|Undone|Applied|To review/)?.[0]
       const want = { keep: 'Kept', undo: 'Undone' }[db[op.op_id]] ?? (op.mode === 'auto' ? 'Applied' : 'To review')
       if (ui !== want) bad.push(`${op.op_id}: card says ${ui}, edit_op.decision=${db[op.op_id]}`)
-      if (last[op.op_id] && last[op.op_id] !== db[op.op_id]) bad.push(`${op.op_id}: last decision_log ${last[op.op_id]} != edit_op ${db[op.op_id]}`)
+      const logged = last[op.op_id] === 'change' ? 'keep' : last[op.op_id] // an edited op is kept
+      if (logged && logged !== db[op.op_id]) bad.push(`${op.op_id}: last decision_log ${logged} != edit_op ${db[op.op_id]}`)
     }
     if (used.size !== ops.length) bad.push(`${ops.length} ops but ${used.size} cards`)
     if (bad.length) throw new Error(bad.slice(0, 5).join('; '))
