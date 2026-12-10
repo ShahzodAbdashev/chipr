@@ -11,7 +11,12 @@ Keep/Undo is saved, and `Update draft` renders the next draft with the decisions
 - `draft-compare` `Before` shows the upload (`proxy.mp4`), `After` the draft.
 - `draft-decide` Keep / Undo per card; every decision appends a row to `decision_log`.
 - `draft-update` `Update draft` renders Draft N+1 that reflects the decisions.
-- `draft-keepall` `Keep all` (not covered yet).
+- `draft-bulk` `Keep applied edits` keeps the AI's applied edits nobody decided yet, never a suggestion.
+  `Accept suggestions…` opens an inline confirm (`group` "Accept suggestions"): `Keep N suggestions · the draft loses
+  X s`, only those ≥ 70% sure unless `Include N less sure (under 70%)` is checked; `Keep N` saves, `Cancel` saves nothing.
+- `draft-ideas` suggestions under 50% sure fold into a closed `More ideas` group (no bulk Keep/Undo there, Y/U skip it).
+- `draft-linked` a smaller cut suggestion inside a larger one sits under it (`.dr-sub`) tagged `Smaller option`; an
+  animation on a suggested cut says `dropped if you keep the cut at mm:ss`. Every cut card says `removes X s`.
 - `draft-group` 3+ sure cuts of one kind (e.g. `Long pause · 38 cuts · 46 s`) fold into one row with `Keep all` /
   `Undo all`; its toggle (`.dr-group__toggle`, `aria-expanded`) shows the cards. Groups are not `article`s.
 - `draft-order` `To review first` (on by default): suggestions, then applied edits under 80% sure, then the rest.

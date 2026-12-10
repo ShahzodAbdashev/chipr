@@ -660,7 +660,7 @@ async def test_user_changes_a_cut_and_an_animation(client, sample_video, monkeyp
     assert p["status"] == "ready", p
     cut = next(o for o in p["ops"] if o["kind"] == "cut" and o["start"] == 0)
     title = next(o for o in p["ops"] if o["kind"] == "title")
-    assert cut["edited"] is False and cut["original"] is None and "signals" not in cut
+    assert cut["edited"] is False and cut["original"] is None and cut["inside"] is None and cut["conflicts_with"] is None and "signals" not in cut
     url = f"/api/projects/{pid}/ops/{cut['op_id']}"
 
     # inside "Salom" (2.0-2.25) and "bugun" (2.6-2.85): snapped to the nearest word edges

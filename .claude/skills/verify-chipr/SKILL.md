@@ -81,7 +81,9 @@ Regression checks: #19 kill -9 during analysis → `failed` within 10 s of the r
 10 s, Draft shows "Render failed"; #18 reload on the Draft keeps the real project; #21 the Report has no `word N` / raw
 note keys; #15 no applied pause cut overlaps a transcript word, ≥100 ms to the nearest word (on the main project and
 every other seed video, uploaded through the API: the synthetic lesson alone does not trigger it); #22 `%2e%2e` and non-hex ids
-→ 404 (a canary `proxy.mp4` is planted in the data dir so the escape is visible).
+→ 404 (a canary `proxy.mp4` is planted in the data dir so the escape is visible); #82 no suggestion inside an applied
+cut, no applied cut inside another, nested cut suggestions carry `inside`, animations with `conflicts_with` say so;
+#83 no `Keep all`, `Accept suggestions…` counts only ≥ 70% suggestions by default (then Cancel, nothing saved).
 
 The crashes use `chipr-verify crash-api`: `kill -9` of the API PID `launch` recorded, then the same uvicorn command and
 env again (new PID recorded). They run last, because on a build with #19 they leave the main project's render stuck.

@@ -9,6 +9,8 @@ export interface ApiOp {
   op_id: string; agent: string; kind: string; start: number; end: number
   why: string; params: P; confidence: number; mode: 'auto' | 'proposed'; decision: 'keep' | 'undo' | null
   edited?: boolean; original?: { start: number; end: number; params: P } | null // user changed it; the AI's version
+  inside?: string | null // a smaller option of this larger cut suggestion (#82)
+  conflicts_with?: string | null // this animation is dropped if that cut suggestion is kept (#82)
 }
 /** A user change of an op: source seconds (the server snaps cuts to word edges) and/or template params */
 export interface OpChange { start?: number; end?: number; params?: P }
