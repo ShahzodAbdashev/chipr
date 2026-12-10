@@ -7,8 +7,8 @@ import asyncio
 import hashlib
 import json
 import logging
-from fractions import Fraction
 import re
+from fractions import Fraction
 from pathlib import Path
 
 from sqlalchemy import delete, select

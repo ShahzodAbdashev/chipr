@@ -1,8 +1,8 @@
 import asyncio
 import json
 import uuid
-from fractions import Fraction
 from collections.abc import AsyncIterator
+from fractions import Fraction
 from pathlib import Path
 from typing import Annotated
 
