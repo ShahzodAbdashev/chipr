@@ -8,8 +8,8 @@ import Export from './screens/Export'
 
 export default function App() {
   return (
-    <StoreProvider>
-      <BrowserRouter>
+    <BrowserRouter>
+      <StoreProvider>
         <Routes>
           <Route path="/" element={<Upload />} />
           <Route path="/analyzing" element={<Analyzing />} />
@@ -18,7 +18,7 @@ export default function App() {
           <Route path="/export" element={<Export />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-      </BrowserRouter>
-    </StoreProvider>
+      </StoreProvider>
+    </BrowserRouter>
   )
 }

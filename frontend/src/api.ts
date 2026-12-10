@@ -49,7 +49,15 @@ function safeDetail(text: string): string | undefined {
 
 export async function getProject(id: string): Promise<ApiProject> {
   const r = await fetch(`${API}/api/projects/${id}`)
-  if (!r.ok) throw new Error(`Project not found (${r.status})`)
+  if (r.status === 404) throw new Error('This project does not exist any more. Upload the video again.')
+  if (!r.ok) throw new Error(`Cannot load the project (${r.status})`)
+  return r.json()
+}
+
+// Run a failed project again. 202 with the project; 409 if it has not failed.
+export async function retryProject(id: string): Promise<ApiProject> {
+  const r = await fetch(`${API}/api/projects/${id}/retry`, { method: 'POST' })
+  if (!r.ok) throw new Error(safeDetail(await r.text()) ?? `Retry failed (${r.status})`)
   return r.json()
 }
 
@@ -60,9 +68,10 @@ export async function getTimeline(id: string): Promise<ApiTimeline> {
 }
 
 export async function decideOp(id: string, opId: string, decision: 'keep' | 'undo' | null): Promise<void> {
-  await fetch(`${API}/api/projects/${id}/ops/${opId}`, {
+  const r = await fetch(`${API}/api/projects/${id}/ops/${opId}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision }),
   })
+  if (!r.ok) throw new Error(safeDetail(await r.text()) ?? `Not saved (${r.status})`)
 }
 
 type Which = 'draft' | 'export' | 'export_916'
@@ -72,9 +81,11 @@ export async function startRender(id: string, which: Which): Promise<void> {
   if (!r.ok) throw new Error(safeDetail(await r.text()) ?? `Render failed (${r.status})`)
 }
 
-// Poll until the render is no longer queued/rendering. Returns the finished project.
-export async function waitRender(id: string, which: Which, ms = 1500): Promise<ApiProject> {
+// Poll until the render is no longer queued/rendering. Returns the finished project (state ready or failed).
+export async function waitRender(id: string, which: Which, ms = 1500, timeoutMs = 15 * 60_000): Promise<ApiProject> {
+  const until = Date.now() + timeoutMs
   for (;;) {
+    if (Date.now() > until) throw new Error('The render is taking too long. Try again, or reload the page.')
     await new Promise((r) => setTimeout(r, ms))
     const p = await getProject(id)
     const st = p.renders?.[which]?.state

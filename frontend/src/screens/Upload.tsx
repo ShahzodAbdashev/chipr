@@ -1,5 +1,5 @@
 import { useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../store'
 import { uploadVideo } from '../api'
 import { Logo, Icon } from '../ui'
@@ -27,7 +27,8 @@ export default function Upload() {
   const [url, setUrl] = useState('')
 
   const [pct, setPct] = useState<number | null>(null)
-  const [error, setError] = useState('')
+  // a reload or link to an unknown project lands here with a notice
+  const [error, setError] = useState<string>((useLocation().state as { notice?: string } | null)?.notice ?? '')
 
   // Link import has no backend yet: it runs the demo flow.
   const start = (fileName: string) => {

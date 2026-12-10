@@ -59,3 +59,9 @@
 .an-log__text { color: var(--color-fg-muted); }
 .an-cta { height: 44px; padding: 0 18px; border-radius: 12px; }
 .an-cta:disabled { opacity: 0.5; cursor: default; }
+
+.an-failed { max-width: 640px; gap: 16px; justify-content: center; }
+.an-failed h1 { margin: 0; font-weight: 800; font-size: 32px; line-height: 40px; letter-spacing: -0.02em; }
+.an-failed p { margin: 0; font-size: 16px; line-height: 24px; color: var(--color-fg-muted); }
+.an-failed p.error { color: var(--color-danger); }
+.an-failed__actions { display: flex; gap: 12px; }
