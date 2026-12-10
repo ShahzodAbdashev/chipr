@@ -5,6 +5,7 @@ import math
 import os
 import shutil
 import statistics
+from fractions import Fraction
 from pathlib import Path
 
 from app.services import overlays
@@ -43,19 +44,23 @@ async def _piece(seg: Seg, box: tuple[float, float, float, float], video: Path, 
                  w: int, h: int, fps: str, fade_in: bool, fade_out: bool) -> None:
     d = seg.end - seg.start
     fw, fh, x, y = box
+    # whole frames and the same length of audio, exactly what timeline.Seg.out_len counts: no drift per cut
+    frames = max(1, round(d / seg.rate * float(Fraction(fps))))
+    out_d = frames / float(Fraction(fps))
+    samples = round(out_d * 48000)
     crop = f"crop=iw*{fw:.4f}:ih*{fh:.4f}:iw*{x:.4f}:ih*{y:.4f}," if fw < 0.999 or fh < 0.999 else ""
-    vf = crop + f"scale={w}:{h},setsar=1,setpts=(PTS-STARTPTS)/{seg.rate},fps={fps}"
+    vf = crop + f"scale={w}:{h},setsar=1,setpts=(PTS-STARTPTS)/{seg.rate},fps={fps},tpad=stop_mode=clone:stop=2,trim=end_frame={frames}"
     af = ["asetpts=PTS-STARTPTS"] + ([f"atempo={seg.rate}"] if seg.rate != 1.0 else [])
-    out_d = d / seg.rate
     if fade_in:
         af.append(f"afade=t=in:d={FADE}")
     if fade_out:
         af.append(f"afade=t=out:st={max(0.0, out_d - FADE):.3f}:d={FADE}")
+    af += ["aresample=48000", f"apad=whole_len={samples}", f"atrim=end_sample={samples}"]
     a_in = ["-ss", f"{seg.start:.3f}", "-t", f"{d:.3f}", "-i", str(audio)] if audio else \
         ["-f", "lavfi", "-t", f"{d:.3f}", "-i", "anullsrc=r=48000:cl=mono"]
     await _run("ffmpeg", "-y", "-v", "error", "-ss", f"{seg.start:.3f}", "-t", f"{d:.3f}", "-i", str(video), *a_in,
-               "-filter_complex", f"[0:v]{vf}[v];[1:a]{','.join(af)},aresample=48000[a]",
-               "-map", "[v]", "-map", "[a]", "-t", f"{out_d:.3f}",
+               "-filter_complex", f"[0:v]{vf}[v];[1:a]{','.join(af)}[a]",
+               "-map", "[v]", "-map", "[a]",
                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p",
                "-c:a", "pcm_s16le", "-ac", "1", str(dst))
 

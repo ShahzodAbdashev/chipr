@@ -46,7 +46,7 @@ async def run():
     dur = words[-1]["end"] + 2
     rule_ops = rules.plan_rule_cuts([], words, dur, 0.8, 0.2)
     ans = await llm.ask_json(planner.cleanup_prompt(words, [], rule_ops, dur), cfg)
-    ops = planner.apply_verdicts(ans, rule_ops) + planner.cleanup_ops(ans, words)
+    ops = planner.apply_verdicts(ans, rule_ops) + planner.cleanup_ops(ans, words, dur)
     notes = planner.cleanup_notes(ans, words)
     ans2 = await llm.ask_json(planner.enhance_prompt(words, ops, notes, dur), cfg)
     return words, ops, notes, planner.enhance_ops(ans2, words, dur), planner.report(ans2, words)

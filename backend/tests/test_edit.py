@@ -42,12 +42,34 @@ def test_cleanup_answer_uses_word_numbers_and_lands_on_word_edges():
         {"kind": "cut", "from": 99, "to": 100, "confidence": 0.9},          # bad word number: dropped
         {"kind": "speed", "from": 8, "to": 11, "params": {"rate": 9}, "confidence": 0.6},
         {"kind": "explode", "from": 1, "to": 2}]}
-    ops = planner.cleanup_ops(ans, WORDS)
+    ops = planner.cleanup_ops(ans, WORDS, 12.0)
     assert [(o.kind, o.mode) for o in ops] == [("cut", "auto"), ("speed", "proposed")]
     cut = ops[0]
     assert WORDS[0]["end"] <= cut.start <= WORDS[1]["start"]  # never into "salom"
     assert WORDS[2]["end"] <= cut.end <= WORDS[3]["start"]    # never into the second "bugun"
     assert ops[1].params == {"rate": 2.0} and ops[0].signals["reason"] == "restart"
+
+
+def test_huge_ai_cuts_become_proposals():
+    # issue #16: one confident cut over the whole video used to be applied: nothing left to render
+    everything = {"edits": [{"kind": "cut", "from": 0, "to": 11, "confidence": 0.95}]}
+    assert [o.mode for o in planner.cleanup_ops(everything, WORDS, 12.0)] == ["proposed"]
+    long_words = [{"w": "so'z", "start": i * 1.0, "end": i * 1.0 + 0.6} for i in range(200)]
+    one_long = {"edits": [{"kind": "cut", "from": 10, "to": 40, "confidence": 0.95}]}  # 30 s of a 200 s video
+    assert [o.mode for o in planner.cleanup_ops(one_long, long_words, 200.0)] == ["proposed"]
+    # total cap: 30% of 12 s = 3.6 s; the two most confident ~1.5 s cuts fit, the third is proposed
+    three = {"edits": [{"kind": "cut", "from": a, "to": a + 1, "confidence": c} for a, c in ((1, 0.9), (4, 0.95), (8, 0.86))]}
+    assert [o.mode for o in planner.cleanup_ops(three, WORDS, 12.0)] == ["auto", "auto", "proposed"]
+
+
+def test_segments_are_whole_frames_so_captions_match_the_render():
+    # issue #17: 59 off-frame cuts at 29.97 fps; the render makes whole frames per piece
+    fps = 30000 / 1001
+    ops = [op("cut", i + 0.513, i + 0.851) for i in range(59)] + [op("speed", 20.1, 30.2, rate=1.25)]
+    tl = timeline.build(ops, 60, fps=fps)
+    for s in tl.segs:
+        assert s.out_len * fps == pytest.approx(round(s.out_len * fps), abs=1e-6)
+    assert tl.to_out(59.99, "prev") == pytest.approx(tl.duration, abs=1 / fps)
 
 
 def test_verdicts_confirm_or_return_rule_cuts():
@@ -92,7 +114,7 @@ def test_user_text_never_shows_word_numbers():
     assert r["suggestions"][0]["text"] == "Re-record 00:08–00:09" and r["format"]["why"] == "00:10 is the hook"
     n = planner.cleanup_notes({"notes": [{"at": 4, "type": "move", "text": "(words 5-6) belongs after word 1"}]}, WORDS)
     assert n[0]["text"] == "(00:05–00:06) belongs after 00:01"
-    ops = planner.cleanup_ops({"edits": [{"kind": "cut", "from": 1, "to": 2, "why": "repeat of words 3-4", "confidence": 0.9}]}, WORDS)
+    ops = planner.cleanup_ops({"edits": [{"kind": "cut", "from": 1, "to": 2, "why": "repeat of words 3-4", "confidence": 0.9}]}, WORDS, 60.0)
     assert ops[0].why == "repeat of 00:03–00:04"
 
 
