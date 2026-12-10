@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { decideOp, deleteProject, exportSize, fileStem, getProject, media, mmss, projectPatch, retryProject, span, toEdit, waitRender, type ApiOp, type ApiProject } from './api'
+import { changeOp, decideOp, editWords, deleteProject, exportSize, fileStem, getProject, media, mmss, projectPatch, retryProject, span, toEdit, waitRender, type ApiOp, type ApiProject } from './api'
 
 const op = (o: Partial<ApiOp>): ApiOp => ({
   op_id: 'op1', agent: 'cut', kind: 'cut', start: 0, end: 1, why: 'Long pause (1.0 s)', params: {},
@@ -124,6 +124,26 @@ describe('server calls', () => {
     await expect(decideOp('abc', 'op1', 'keep')).resolves.toBeUndefined()
     stubFetch([500, { detail: 'boom' }])
     await expect(decideOp('abc', 'op1', 'keep')).rejects.toThrow()
+  })
+
+  it('changeOp PATCHes the change and returns the saved op; 422 detail is the message', async () => {
+    const saved = { op_id: 'op1', start: 12.1, end: 14.6, edited: true }
+    const calls = stubFetch([200, saved])
+    expect(await changeOp('abc', 'op1', { start: 12, end: 14.5 })).toEqual(saved)
+    expect(calls[0][0]).toMatch(/\/api\/projects\/abc\/ops\/op1$/)
+    expect(calls[0][1]?.method).toBe('PATCH')
+    expect(JSON.parse(calls[0][1]?.body as string)).toEqual({ start: 12, end: 14.5 })
+    stubFetch([422, { detail: 'text is longer than 32 letters' }])
+    await expect(changeOp('abc', 'op1', { params: { text: 'x' } })).rejects.toThrow('longer than 32')
+  })
+
+  it('editWords PATCHes {edits} and returns the count; 409 says why', async () => {
+    const calls = stubFetch([200, { changed: 2 }])
+    expect(await editWords('abc', [{ i: 3, w: 'bugun' }, { i: 4, w: '' }])).toBe(2)
+    expect(calls[0][0]).toMatch(/\/api\/projects\/abc\/words$/)
+    expect(JSON.parse(calls[0][1]?.body as string)).toEqual({ edits: [{ i: 3, w: 'bugun' }, { i: 4, w: '' }] })
+    stubFetch([409, { detail: 'The project is not ready' }])
+    await expect(editWords('abc', [{ i: 3, w: 'a' }])).rejects.toThrow('not ready')
   })
 
   it('deleteProject sends DELETE; gone already is fine; 409 says why', async () => {

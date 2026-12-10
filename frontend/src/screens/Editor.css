@@ -106,7 +106,10 @@
 .ed-clip.is-on { border: 2px solid #fff; box-shadow: 0 0 0 3px rgba(63,156,251,0.35); }
 .ed-clip--cap { --bg: rgba(63,156,251,0.16); --bd: rgba(63,156,251,0.55); --fg: #8DD3F7; }
 .ed-clip--anim { --bg: #3F9CFB; --bd: #3F9CFB; --fg: #000; }
-.ed-clip--cut { --bg: rgba(239,68,68,0.22); --bd: rgba(239,68,68,0.75); --fg: #fff; min-width: 6px; padding: 0 2px; }
+.ed-clip--cut { --bg: rgba(239,68,68,0.22); --bd: rgba(239,68,68,0.75); --fg: #fff; min-width: 6px; padding: 0 2px; overflow: visible; }
+/* #52: an applied cut is a point in draft time, drawn 6 px wide; the click target is at least 12 px wide and the lane's full height */
+.ed-clip--cut::before { content: ''; position: absolute; top: -6px; bottom: -6px; left: 50%; width: max(100%, 12px); transform: translateX(-50%); }
+.ed-clip--cut:hover, .ed-clip--cut.is-on { z-index: 1; }
 .ed-clip.is-off { opacity: 0.45; border-style: dashed; }
 .ed-clip--vid { --bg: rgba(255,255,255,0.12); --bd: rgba(255,255,255,0.18); --fg: #fff; }
 .ed-clip--voice { --bg: rgba(34,197,94,0.14); --bd: rgba(34,197,94,0.45); --fg: #fff; background-image: repeating-linear-gradient(90deg, rgba(34,197,94,0.55) 0 2px, transparent 2px 5px); background-size: 100% 50%; background-repeat: no-repeat; background-position: 0 60%; }

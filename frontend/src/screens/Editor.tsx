@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon, Logo } from '../ui'
 import { useStore } from '../store'
-import { getProject, getTimeline, mmss, projectPatch, startRender, waitRender, type ApiOp, type ApiProject } from '../api'
-import { buildTracks, ticks, type ApiTimeline, type Clip, type Kind } from '../timeline'
+import { editWords, getProject, getTimeline, mmss, projectPatch, startRender, waitRender, type ApiOp, type ApiProject, type OpChange } from '../api'
+import { buildTracks, ticks, toOut, type ApiTimeline, type Clip, type Kind } from '../timeline'
+import { CaptionLine, OpEdit, editable } from './EditForms'
+import { isEdited } from '../edits'
 import './Editor.css'
 
 const FPS = 25
@@ -45,7 +47,7 @@ export default function Editor() {
 }
 
 function LiveEditor({ id }: { id: string }) {
-  const { project, setProject, decide: save } = useStore()
+  const { project, setProject, decide: save, change: storeChange } = useStore()
   const [saveError, setSaveError] = useState('')
   const [left, setLeft] = useState<string>('anim')
   const [right, setRight] = useState<string>('props')
@@ -99,6 +101,18 @@ function LiveEditor({ id }: { id: string }) {
     setSaveError('')
     save([opId], dec[opId] === v ? undefined : v).then(() => setDirty(true), (e: Error) => setSaveError(e.message))
   }
+  // user change of an op or caption words: saved, the timeline reloads, the draft is stale until Update draft
+  const change = async (opId: string, c: OpChange) => {
+    setSaveError('')
+    await storeChange(opId, c)
+    await load()
+    setDirty(true)
+  }
+  const saveWords = async (edits: { i: number; w: string }[]) => {
+    await editWords(id, edits)
+    await load()
+    setDirty(true)
+  }
   const rerender = async () => {
     setRendering(true)
     setRenderPct(0)
@@ -120,6 +134,7 @@ function LiveEditor({ id }: { id: string }) {
   const selTrack = tracks.find((t) => t.clips.some((c) => c.id === sel))
   const selClip = selTrack?.clips.find((c) => c.id === sel)
   const selOp = ops.find((o) => o.op_id === selClip?.opId)
+  const selLine = selTrack?.kind === 'cap' ? tl.lines[Number(sel.slice(4))] : undefined // caption clip ids are line<i>
   const anims = tracks.find((t) => t.kind === 'anim')!.clips
 
   return (
@@ -231,7 +246,7 @@ function LiveEditor({ id }: { id: string }) {
                 <span className="ed-accent-light ed-12">{selTrack && selClip ? `${selTrack.id} · ${selTrack.name} · ${mmss(selClip.start)}–${mmss(selClip.end)}` : ''}</span>
               </div>
               {selOp && <div className="ed-prop" aria-label="Selected edit">
-                <div className="ed-prop__row"><span className="ed-muted">Why</span><span className="ed-12">{stateOf(selOp)}</span></div>
+                <div className="ed-prop__row"><span className="ed-muted">Why</span><span className="ed-12">{isEdited(selOp) ? 'Edited · ' : ''}{stateOf(selOp)}</span></div>
                 <span>{selOp.why}</span>
                 <span className="ed-subtle ed-12">
                   {selOp.mode === 'auto' ? 'Applied automatically' : 'Suggested, keep it to apply'} · {Math.round(selOp.confidence * 100)}% sure · source {mmss(selOp.start)}–{mmss(selOp.end)}
@@ -239,7 +254,13 @@ function LiveEditor({ id }: { id: string }) {
                 <div className="ed-chips">
                   <button aria-pressed={selOp.decision === 'keep'} className={'btn btn--sm' + (selOp.decision === 'keep' ? ' btn--primary' : '')} onClick={() => decide(selOp.op_id, 'keep')}><Icon.Check width={14} height={14} strokeWidth={2.4} />Keep</button>
                   <button aria-pressed={selOp.decision === 'undo'} className={'btn btn--sm' + (selOp.decision === 'undo' ? ' btn--primary' : '')} onClick={() => decide(selOp.op_id, 'undo')}><Icon.X width={14} height={14} strokeWidth={2.4} />Undo</button>
+                  {editable(selOp) && <OpEdit key={selOp.op_id} op={selOp} label={selClip?.label ?? selOp.why} change={(c) => change(selOp.op_id, c)}
+                    onPlay={(t) => seek(toOut(tl.segs, t, tl.duration))} />}
                 </div>
+              </div>}
+              {selLine && <div className="ed-prop" aria-label="Selected caption line">
+                <span className="ed-muted">Caption line</span>
+                <CaptionLine key={sel} line={selLine} onSeek={seek} save={saveWords} />
               </div>}
             </div>
           )}
