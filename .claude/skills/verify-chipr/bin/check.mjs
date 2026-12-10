@@ -200,11 +200,11 @@ async function feature() {
     const sug = texts.findIndex((t) => t.includes('To review'))
     if (cut < 0) throw new Error('no applied cut to undo')
     const card = page.locator('article').nth(cut)
-    await card.getByRole('button', { name: 'Undo' }).click()
+    await card.getByRole('button', { name: /^Undo/ }).click()
     await expect(card).toContainText('Undone')
     undone = texts[cut].split('\n').slice(0, 3).join(' ')
     if (sug >= 0) {
-      await page.locator('article').nth(sug).getByRole('button', { name: 'Keep' }).click()
+      await page.locator('article').nth(sug).getByRole('button', { name: /^Keep/ }).click()
       await expect(page.locator('article').nth(sug)).toContainText('Kept')
     }
     await expect(page.getByText('Your changes are not in the video yet')).toBeVisible()
@@ -345,13 +345,16 @@ async function integration() {
     const q = (s) => s.replace(/'/g, "''")
     const logN = () => Number(sql(`select count(*) from decision_log where project_id='${S.id}'`))
     const before = logN()
+    // groups of small cuts (#8) hide their cards: open them all so every op has a card
+    const closed = page.locator('.dr-group__toggle[aria-expanded=false]')
+    while (await closed.count()) await closed.first().click()
     const texts = await page.locator('article').allInnerTexts()
     const a = texts.findIndex((t) => t.includes('Applied'))
     const b = texts.findIndex((t, i) => i !== a && t.startsWith('Cut'))
     if (a < 0 || b < 0) throw blocked('need an applied card and a second cut card')
-    await page.locator('article').nth(a).getByRole('button', { name: 'Undo' }).click()      // -> undo
-    await page.locator('article').nth(b).getByRole('button', { name: 'Undo' }).click()      // -> undo (or none if it was undone)
-    await page.locator('article').nth(b).getByRole('button', { name: 'Keep' }).click()      // -> keep
+    await page.locator('article').nth(a).getByRole('button', { name: /^Undo/ }).click()      // -> undo
+    await page.locator('article').nth(b).getByRole('button', { name: /^Undo/ }).click()      // -> undo (or none if it was undone)
+    await page.locator('article').nth(b).getByRole('button', { name: /^Keep/ }).click()      // -> keep
     await expect.poll(logN, { timeout: 10_000 }).toBe(before + 3)
     const ops = (await project(S.id)).ops
     const db = Object.fromEntries(rows(`select op_id, coalesce(decision,'-') from edit_op where project_id='${q(S.id)}'`))
@@ -612,7 +615,7 @@ async function regression() {
     const texts = await dp.locator('article').allInnerTexts()
     const i = texts.findIndex((t) => t.startsWith('Cut'))
     if (i < 0) throw blocked('no cut card to toggle')
-    await dp.locator('article').nth(i).getByRole('button', { name: 'Undo' }).click()
+    await dp.locator('article').nth(i).getByRole('button', { name: /^Undo/ }).click()
     await dp.getByRole('button', { name: 'Update draft' }).click()
     await waitFor(() => project(S.id).then((p) => p.renders?.draft?.state), (s) => s === 'rendering', 60_000, 'draft render state')
     rendering = true

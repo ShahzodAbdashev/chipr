@@ -17,7 +17,7 @@ describe('mmss', () => {
 describe('toEdit', () => {
   it('cut: the reason is the title, mode and confidence are the why', () => {
     const e = toEdit(op({ start: 12, end: 14.5 }))
-    expect(e).toMatchObject({ id: 'op1', kind: 'Cut', at: '00:12–00:14', title: 'Long pause (1.0 s)' })
+    expect(e).toMatchObject({ id: 'op1', kind: 'Cut', at: '00:12–00:14', title: 'Long pause (1.0 s)', start: 12, end: 14.5, confidence: 0.9 })
     expect(e.why).toBe('Applied automatically · 90% sure')
     expect(e.applied).toBe(true)
   })
@@ -32,7 +32,9 @@ describe('toEdit', () => {
   })
 
   it('whole-video edits', () => {
-    expect(toEdit(op({ kind: 'voice', agent: 'sound', start: 0, end: 98 }))).toMatchObject({ kind: 'Sound', at: 'Whole video' })
+    const v = toEdit(op({ kind: 'voice', agent: 'sound', start: 0, end: 98 }))
+    expect(v).toMatchObject({ kind: 'Sound', at: 'Whole video' })
+    expect(v.start).toBeUndefined() // no place to jump to
     expect(toEdit(op({ kind: 'captions', agent: 'captions' }))).toMatchObject({ kind: 'Captions', at: 'Whole video' })
   })
 

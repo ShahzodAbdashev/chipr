@@ -132,6 +132,8 @@ export function toEdit(op: ApiOp): Edit {
     at: WHOLE.has(op.kind) ? 'Whole video' : `${mmss(op.start)}–${mmss(op.end)}`,
     title: LABEL[op.kind]?.(op) ?? op.why,
     applied: op.mode === 'auto',
+    confidence: op.confidence,
+    ...(WHOLE.has(op.kind) ? {} : { start: op.start, end: op.end }),
     why: `${op.kind === 'cut' ? '' : op.why + ' · '}${op.mode === 'auto' ? `Applied automatically · ${sure}` : `Suggested · ${sure}, keep it to apply`}`,
   }
 }

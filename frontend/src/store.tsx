@@ -6,7 +6,8 @@ import { decideOp, getProject, projectPatch, type RenderState, type Report } fro
 
 export type Decision = 'keep' | 'undo' | undefined
 export type EditKind = 'Cut' | 'Animation' | 'Music' | 'Sound' | 'Captions'
-export interface Edit { id: string; kind: EditKind; at: string; title: string; why: string; applied?: boolean } // applied: AI applied it, no review needed
+// applied: AI applied it, no review needed. start/end: source seconds (none for whole-video edits)
+export interface Edit { id: string; kind: EditKind; at: string; title: string; why: string; applied?: boolean; confidence?: number; start?: number; end?: number }
 
 export const EDITS: Edit[] = [
   { id: 'c1', kind: 'Cut', at: '00:00–00:06', title: 'Trimmed the slow intro', why: 'Nothing happens in the first 6 seconds · viewers leave early' },

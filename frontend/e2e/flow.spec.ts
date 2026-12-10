@@ -30,6 +30,12 @@ test('upload → analyze → review → update draft → report → export', asy
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState), { timeout: 30_000 }).toBeGreaterThan(0)
   const draft1 = await video.evaluate((v: HTMLVideoElement) => v.duration)
 
+  // clicking a card jumps the draft to just before that edit (#29): the pause is ~1 s into the draft
+  await video.evaluate((v: HTMLVideoElement) => { v.currentTime = 4 })
+  await page.locator('article', { hasText: 'Long pause' }).first().locator('.dr-card__title').click()
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeLessThan(1.5)
+  await expect(page.getByRole('checkbox', { name: 'To review first' })).toBeChecked()
+
   await page.screenshot({ path: 'e2e/.shots/draft.png' })
 
   // Before / After switch between the upload and the draft
@@ -41,7 +47,7 @@ test('upload → analyze → review → update draft → report → export', asy
   const update = page.getByRole('button', { name: 'Update draft' })
   await expect(update).toBeDisabled()
   const pause = page.locator('article', { hasText: 'Long pause' }).first()
-  await pause.getByRole('button', { name: 'Undo' }).click()
+  await pause.getByRole('button', { name: /^Undo/ }).click()
   await expect(pause).toContainText('Undone')
   await expect(page.getByText('Your changes are not in the video yet')).toBeVisible()
   await update.click()
@@ -56,10 +62,21 @@ test('upload → analyze → review → update draft → report → export', asy
   await expect(pause).toContainText('Undone')
   await expect(video).toHaveAttribute('src', /draft\.mp4\?v=2$/)
 
+  // keyboard review (#29): J goes to the first card, Y keeps it; then put it back as it was
+  await page.keyboard.press('j')
+  const current = page.locator('article:focus')
+  const state = current.locator('.dr-card__state')
+  const was = await state.innerText()
+  await page.keyboard.press('y')
+  await expect(state).toHaveText('Kept')
+  await expect(page.getByRole('status').filter({ hasText: 'Saved · kept' })).toBeAttached()
+  await page.keyboard.press(was === 'Undone' ? 'u' : 'y')
+  await expect(state).toHaveText(was)
+
   // A Keep/Undo the server did not save is rolled back and says so (#20)
   await page.route('**/ops/*', (r) => r.fulfill({ status: 500, body: '{"detail":"down"}' }))
   const voice = page.locator('article', { hasText: 'Cleaned and leveled your voice' })
-  await voice.getByRole('button', { name: 'Undo' }).click()
+  await voice.getByRole('button', { name: /^Undo/ }).click()
   await expect(page.getByRole('alert')).toContainText('Not saved')
   await expect(voice).toContainText('Applied')
   await page.unroute('**/ops/*')
