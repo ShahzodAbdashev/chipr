@@ -13,7 +13,7 @@ from app import repo
 from app.config import Settings
 from app.db import DecisionLog, Project, get_session
 from app.schemas import OpRead, OpUpdate, ProjectRead
-from app.services import pipeline
+from app.services import overlays, pipeline, timeline
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -78,6 +78,24 @@ async def decide(project_id: str, op_id: str, body: OpUpdate, s: Session):
                       decision=body.decision, signals=op.signals))
     await s.commit()
     return op
+
+
+@router.get("/{project_id}/timeline")
+async def get_timeline(project_id: str, s: Session, cfg: Cfg) -> dict:
+    """The edited video in output time, from the current decisions: kept segments and caption lines."""
+    p = await repo.get_project(s, project_id)
+    if p is None:
+        raise HTTPException(404, "Project not found")
+    if p.duration is None:
+        raise HTTPException(409, "The video is still being analyzed")
+    tl = timeline.build(p.ops, p.duration, pipeline.OVERLAY_KINDS)
+    segs, t = [], 0.0
+    for g in tl.segs:
+        segs.append({"start": g.start, "end": g.end, "rate": g.rate, "zoom": g.zoom, "out_start": round(t, 3)})
+        t += g.out_len
+    lines = overlays.caption_lines(tl, pipeline.load_words(pipeline.project_dir(cfg, project_id)))
+    return {"duration": round(tl.duration, 3), "segs": segs,
+            "lines": [{"text": " ".join(w for w, _, _ in ln), "start": ln[0][1], "end": ln[-1][2]} for ln in lines]}
 
 
 @router.post("/{project_id}/render/{which}", response_model=ProjectRead, status_code=202)
