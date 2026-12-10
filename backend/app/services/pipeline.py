@@ -19,7 +19,9 @@ from app.services.rules import Op
 
 log = logging.getLogger(__name__)
 OVERLAY_KINDS = frozenset(overlays.TEMPLATES)
-RENDERS = {"draft": ("proxy.mp4", "draft.mp4", 720, 26), "export": ("source", "export.mp4", 1080, 20)}
+# which -> (input, output, max height, crf, aspect: None keeps the source's)
+RENDERS = {"draft": ("proxy.mp4", "draft.mp4", 720, 26, None), "export": ("source", "export.mp4", 1080, 20, None),
+           "export_916": ("source", "export_916.mp4", 1920, 20, 9 / 16)}
 _locks: dict[str, asyncio.Lock] = {}  # ponytail: in-process lock; a job queue owns this once workers are separate
 
 
@@ -42,6 +44,11 @@ def seed_transcript(settings: Settings, source: Path) -> Path | None:
 def load_words(d: Path) -> list[dict]:
     f = d / "transcript.json"
     return json.loads(f.read_text())["words"] if f.is_file() else []
+
+
+def load_faces(d: Path) -> list:
+    f = d / "faces.json"
+    return json.loads(f.read_text()) if f.is_file() else []
 
 
 async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: Settings) -> None:
@@ -119,8 +126,16 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
             # 5a · rule cuts
             await emit("cut", "working", 20, "Watching the picture for movement")
             motion, brightness = await media.visual_signals(d / "proxy.mp4")
+            await emit("cut", "working", 35, "Finding your face for zooms and 9:16")
+            try:
+                faces = await media.face_track(d / "proxy.mp4")
+            except Exception:  # no face track = centred crops, the draft still renders
+                log.exception("face detection failed")
+                faces = []
+            (d / "faces.json").write_text(json.dumps(faces))
             await emit("cut", "working", 50, "Finding pauses, filler words and moving-around parts")
-            cuts = rules.plan_rule_cuts(silences, words, dur, settings.min_pause_s, settings.pause_pad_s, motion, events)
+            cuts = rules.plan_rule_cuts(silences, words, dur, settings.min_pause_s, settings.pause_pad_s, motion, events,
+                                         faces)
             await emit("cut", "done", 100, f"{len(cuts)} rule cuts")
 
             # 5b · Claude: cleanup, then enhance + report on what is left
@@ -186,8 +201,9 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
 
 
 async def render_project(s: AsyncSession, p: Project, settings: Settings, which: str) -> None:
-    """Render the current ops (with the user's decisions) to draft.mp4 or export.mp4. State lives in p.renders."""
-    src, out, max_h, crf = RENDERS[which]
+    """Render the current ops (with the user's decisions) to draft.mp4, export.mp4 or export_916.mp4.
+    State lives in p.renders."""
+    src, out, max_h, crf, aspect = RENDERS[which]
     d = project_dir(settings, p.id)
     lock = _locks.setdefault(p.id, asyncio.Lock())
     async with lock:
@@ -204,7 +220,8 @@ async def render_project(s: AsyncSession, p: Project, settings: Settings, which:
                 audio = d / "missing"
             fps = p.meta.get("fps") if p.meta.get("fps") not in (None, "0/0") else "25"
             dur = await render.render(tl, load_words(d), d / src, audio if audio.is_file() else None, d / out,
-                                      p.meta["width"], p.meta["height"], fps, settings.fonts_dir, max_h, crf)
+                                      p.meta["width"], p.meta["height"], fps, settings.fonts_dir, max_h, crf,
+                                      load_faces(d), aspect)
             state = {"state": "ready", "version": version, "duration": round(dur, 2), "file": out}
             if which == "draft":
                 report = dict(p.report or {})

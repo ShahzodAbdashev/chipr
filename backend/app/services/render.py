@@ -1,8 +1,10 @@
 """Timeline -> mp4. Each kept piece is encoded on its own (exact cuts, speed, zoom, 15 ms audio fades), then the
 pieces are joined, captions + animations burned in and loudness normalized in one final pass."""
 import asyncio
+import math
 import os
 import shutil
+import statistics
 from pathlib import Path
 
 from app.services import overlays
@@ -16,17 +18,33 @@ def _even(x: float) -> int:
     return max(2, int(x) // 2 * 2)
 
 
-def out_size(width: int, height: int, max_h: int) -> tuple[int, int]:
+def out_size(width: float, height: float, max_h: int) -> tuple[int, int]:
     if height <= max_h:
         return _even(width), _even(height)
     return _even(width * max_h / height), _even(max_h)
 
 
-async def _piece(seg: Seg, video: Path, audio: Path | None, dst: Path, w: int, h: int, fps: str,
-                 fade_in: bool, fade_out: bool) -> None:
+def face_at(faces: list, a: float, b: float) -> tuple[float, float]:
+    """Median face centre over source seconds a..b (0-1 of the frame); the frame centre when no face was seen."""
+    seen = [f for f in faces[int(a): max(int(a) + 1, math.ceil(b))] if f]
+    if not seen:
+        return 0.5, 0.5
+    return statistics.median(f[0] for f in seen), statistics.median(f[1] for f in seen)
+
+
+def crop_box(src_aspect: float, out_aspect: float, zoom: float, cx: float, cy: float) -> tuple[float, float, float, float]:
+    """Largest out_aspect window, shrunk by zoom, centred on (cx, cy) but kept inside the frame. All 0-1: w, h, x, y."""
+    fw, fh = (out_aspect / src_aspect, 1.0) if src_aspect > out_aspect else (1.0, src_aspect / out_aspect)
+    fw, fh = fw / zoom, fh / zoom
+    return fw, fh, min(max(cx - fw / 2, 0.0), 1 - fw), min(max(cy - fh / 2, 0.0), 1 - fh)
+
+
+async def _piece(seg: Seg, box: tuple[float, float, float, float], video: Path, audio: Path | None, dst: Path,
+                 w: int, h: int, fps: str, fade_in: bool, fade_out: bool) -> None:
     d = seg.end - seg.start
-    z = seg.zoom
-    vf = (f"crop=iw/{z}:ih/{z}," if z > 1.001 else "") + f"scale={w}:{h},setsar=1,setpts=(PTS-STARTPTS)/{seg.rate},fps={fps}"
+    fw, fh, x, y = box
+    crop = f"crop=iw*{fw:.4f}:ih*{fh:.4f}:iw*{x:.4f}:ih*{y:.4f}," if fw < 0.999 or fh < 0.999 else ""
+    vf = crop + f"scale={w}:{h},setsar=1,setpts=(PTS-STARTPTS)/{seg.rate},fps={fps}"
     af = ["asetpts=PTS-STARTPTS"] + ([f"atempo={seg.rate}"] if seg.rate != 1.0 else [])
     out_d = d / seg.rate
     if fade_in:
@@ -43,11 +61,17 @@ async def _piece(seg: Seg, video: Path, audio: Path | None, dst: Path, w: int, h
 
 
 async def render(tl: Timeline, words: list[dict], video: Path, audio: Path | None, dst: Path,
-                 width: int, height: int, fps: str, fonts_dir: Path, max_h: int = 720, crf: int = 23) -> float:
-    """Render the timeline to dst (mp4) + a sibling .srt. Returns the output duration."""
+                 width: int, height: int, fps: str, fonts_dir: Path, max_h: int = 720, crf: int = 23,
+                 faces: list | None = None, aspect: float | None = None) -> float:
+    """Render the timeline to dst (mp4) + a sibling .srt. Returns the output duration.
+
+    aspect (e.g. 9/16) crops every piece around the speaker's face; zoomed pieces also centre on the face."""
     if not tl.segs:
         raise ValueError("every part of the video is cut")
-    w, h = out_size(width, height, max_h)
+    src_aspect = width / height
+    aspect = aspect or src_aspect
+    fw, fh, _, _ = crop_box(src_aspect, aspect, 1.0, 0.5, 0.5)
+    w, h = out_size(width * fw, height * fh, max_h)
     work = dst.parent / f".{dst.stem}-work"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
@@ -60,7 +84,9 @@ async def render(tl: Timeline, words: list[dict], video: Path, audio: Path | Non
             joined_prev = i > 0 and abs(segs[i - 1].end - segs[i].start) < 1e-6  # no cut between: no fade
             joined_next = i + 1 < len(segs) and abs(segs[i].end - segs[i + 1].start) < 1e-6
             async with sem:
-                await _piece(segs[i], video, audio, p, w, h, fps, not joined_prev, not joined_next)
+                # ponytail: one still crop per piece; smooth panning when the speaker walks within a piece
+                box = crop_box(src_aspect, aspect, segs[i].zoom, *face_at(faces or [], segs[i].start, segs[i].end))
+                await _piece(segs[i], box, video, audio, p, w, h, fps, not joined_prev, not joined_next)
             return p
 
         # ponytail: re-encodes every piece on each render; cache pieces by hash(range, rate, zoom) for fast chat edits

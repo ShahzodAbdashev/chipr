@@ -104,9 +104,12 @@ def drop_contained(ops: list[Op]) -> list[Op]:
     return [o for o in ops if not any(a is not o and a.start <= o.start and o.end <= a.end for a in autos)]
 
 
-def moving_cuts(motion: list[float], words: list[dict], threshold: float = 0.08, min_s: int = 2) -> list[Op]:
-    """Picture changing a lot while nobody speaks = walking around, fixing the camera. Propose, don't apply."""
+def moving_cuts(motion: list[float], words: list[dict], faces: list | None = None,
+                threshold: float = 0.08, min_s: int = 2) -> list[Op]:
+    """Picture changing a lot while nobody speaks = walking around, fixing the camera. Propose, don't apply.
+    No face in the whole stretch (but a face elsewhere in the video) = off camera: more sure."""
     spoken = {s for w in words for s in range(int(w["start"]), int(w["end"]) + 1)}
+    faces = faces or []
     ops, run = [], []
     for sec, m in enumerate(motion + [0.0]):
         if m >= threshold and sec not in spoken:
@@ -114,19 +117,22 @@ def moving_cuts(motion: list[float], words: list[dict], threshold: float = 0.08,
             continue
         if len(run) >= min_s:
             peak = max(motion[run[0]: run[-1] + 1])
-            ops.append(Op("cut", float(run[0]), float(run[-1] + 1), f"Moving around, no speech ({len(run)} s)", 0.7,
-                          "proposed", signals={"rule": "motion", "seconds": len(run), "motion_max": round(peak, 3)}))
+            off = any(faces) and all(s < len(faces) and not faces[s] for s in run)
+            what = "Off camera" if off else "Moving around"
+            ops.append(Op("cut", float(run[0]), float(run[-1] + 1), f"{what}, no speech ({len(run)} s)", 0.8 if off else 0.7,
+                          "proposed", signals={"rule": "motion", "seconds": len(run), "motion_max": round(peak, 3),
+                                               "off_camera": off}))
         run = []
     return ops
 
 
 def plan_rule_cuts(
     silences: list[tuple[float, float]], words: list[dict], duration: float, min_s: float, pad: float,
-    motion: list[float] | None = None, events: list[dict] | None = None,
+    motion: list[float] | None = None, events: list[dict] | None = None, faces: list | None = None,
 ) -> list[Op]:
     ops = pause_cuts(silences, duration, min_s, pad)
     if words:
         ops = snap_to_words(ops, words) + filler_cuts(words) + event_cuts(events or [])
         # without a transcript we can't tell "moving" from "talking while gesturing"
-        ops += moving_cuts(motion or [], words)
+        ops += moving_cuts(motion or [], words, faces)
     return sorted(drop_contained(ops), key=lambda o: o.start)

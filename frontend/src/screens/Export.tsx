@@ -53,18 +53,18 @@ export default function Export() {
   const timer = useRef(0)
   useEffect(() => () => clearInterval(timer.current), [])
   const id = project.projectId
+  const which = s.ratio === '9:16' ? 'export_916' : 'export'
   const startExport = async () => {
     setError('')
     if (id) {
-      // real export: full quality from the original file, with every kept edit
-      // ponytail: 16:9 only; 9:16 needs face tracking for the crop
+      // real export: full quality from the original file, with every kept edit; 9:16 crops around the face
       setPct(0)
       timer.current = window.setInterval(() => setPct((p) => Math.min(95, p + 1)), 400)
       try {
-        await startRender(id, 'export')
-        const p = await waitRender(id, 'export')
-        if (p.renders?.export?.state === 'failed') throw new Error(p.renders.export.error ?? 'Export failed')
-        setVersion(p.renders?.export?.version ?? 1)
+        await startRender(id, which)
+        const r = (await waitRender(id, which)).renders?.[which]
+        if (r?.state === 'failed') throw new Error(r.error ?? 'Export failed')
+        setVersion(r?.version ?? 1)
         setPct(100)
       } catch (e) {
         setError((e as Error).message)
@@ -101,7 +101,7 @@ export default function Export() {
               <span className="ex-badge">REST API</span>
             </div>
           </div>
-          <p className="ex-note">{s.ratio === '16:9' ? 'Original framing' : id ? '9:16 is not built yet: it needs face tracking for the crop' : 'AI reframes each shot to keep the speaker and code in view'}</p>
+          <p className="ex-note">{s.ratio === '16:9' ? 'Original framing' : id && s.ratio === '1:1' ? '1:1 is not built yet' : id ? 'Each shot is cropped around your face; no face, the centre' : 'AI reframes each shot to keep the speaker and code in view'}</p>
         </section>
 
         <section className="card ex-card">
@@ -150,8 +150,8 @@ export default function Export() {
               <>
                 <span className="ex-done"><Icon.Check />Exported {s.fname}.{ext} · {s.res} · {s.ratio}</span>
                 <div className="ex-actions">
-                  <a href={id ? media(id, 'export.mp4', version) : '#'} download={`${s.fname}.mp4`} className="btn btn--ghost ex-btn"><Icon.Download />Download</a>
-                  {id && s.extras.srt && <a href={media(id, 'export.srt', version)} download={`${s.fname}.srt`} className="btn btn--ghost ex-btn">Captions .srt</a>}
+                  <a href={id ? media(id, `${which}.mp4`, version) : '#'} download={`${s.fname}.mp4`} className="btn btn--ghost ex-btn"><Icon.Download />Download</a>
+                  {id && s.extras.srt && <a href={media(id, `${which}.srt`, version)} download={`${s.fname}.srt`} className="btn btn--ghost ex-btn">Captions .srt</a>}
                   <button className="ex-again" onClick={() => setPct(-1)}>Export another</button>
                 </div>
               </>
@@ -160,7 +160,7 @@ export default function Export() {
                 <span className="ex-summary">{error ? `Export failed · ${error}` : `${s.format} · ${s.res} · ${s.ratio} · ${project.draftDuration}`}</span>
                 <div className="ex-actions">
                   <button className="btn btn--ghost ex-btn ex-btn--send">Send to app</button>
-                  <button className="btn btn--primary btn--glow ex-btn" disabled={exporting || (!!id && s.ratio !== '16:9')} onClick={startExport}>
+                  <button className="btn btn--primary btn--glow ex-btn" disabled={exporting || (!!id && s.ratio === '1:1')} onClick={startExport}>
                     {exporting ? `Exporting… ${pct}%` : s.target === 'yt' ? 'Export for YouTube' : 'Export for Reels'}
                   </button>
                 </div>

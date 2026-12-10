@@ -22,7 +22,7 @@ export interface Report {
 export interface ApiProject {
   id: string; filename: string; status: string; duration: number | null
   meta: { width: number; height: number } | null; ops: ApiOp[]
-  report: Report | null; renders: { draft?: RenderState; export?: RenderState } | null
+  report: Report | null; renders: { draft?: RenderState; export?: RenderState; export_916?: RenderState } | null
 }
 export interface StepEvent { step: string; status: 'working' | 'done' | 'skipped' | 'failed'; pct: number; message: string }
 
@@ -65,13 +65,15 @@ export async function decideOp(id: string, opId: string, decision: 'keep' | 'und
   })
 }
 
-export async function startRender(id: string, which: 'draft' | 'export'): Promise<void> {
+type Which = 'draft' | 'export' | 'export_916'
+
+export async function startRender(id: string, which: Which): Promise<void> {
   const r = await fetch(`${API}/api/projects/${id}/render/${which}`, { method: 'POST' })
   if (!r.ok) throw new Error(safeDetail(await r.text()) ?? `Render failed (${r.status})`)
 }
 
 // Poll until the render is no longer queued/rendering. Returns the finished project.
-export async function waitRender(id: string, which: 'draft' | 'export', ms = 1500): Promise<ApiProject> {
+export async function waitRender(id: string, which: Which, ms = 1500): Promise<ApiProject> {
   for (;;) {
     await new Promise((r) => setTimeout(r, ms))
     const p = await getProject(id)
