@@ -1,3 +1,4 @@
+import os
 import subprocess
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from app.db import Base, make_sessionmaker
 from app.main import create_app
 
 ADMIN = "postgresql://chipr:chipr@127.0.0.1:54329/chipr"
-TEST_DB = "chipr_test"
+TEST_DB = os.environ.get("CHIPR_TEST_DB", "chipr_test")  # separate DB per parallel worktree
 
 
 @pytest.fixture(scope="session")
