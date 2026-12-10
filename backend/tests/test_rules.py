@@ -43,6 +43,12 @@ def test_moving_without_speech_is_proposed():
     ops = moving_cuts(motion, words)
     assert [(o.start, o.end, o.mode) for o in ops] == [(3.0, 6.0, "proposed")]
     assert moving_cuts(motion, [{"w": "gap", "start": 3.0, "end": 5.5}]) == []  # talking while moving: keep
+    # no face during the stretch, but one elsewhere: off camera, more sure. No face anywhere (screen): unchanged
+    face = [0.5, 0.4, 0.1]
+    off = moving_cuts(motion, words, [face] * 3 + [None] * 3 + [face] * 4)[0]
+    assert off.why.startswith("Off camera") and off.confidence == 0.8 and off.signals["off_camera"]
+    assert moving_cuts(motion, words, [face] * 10)[0].confidence == 0.7
+    assert moving_cuts(motion, words, [None] * 10)[0].confidence == 0.7
 
 
 def test_llm_backend_must_fit_env():

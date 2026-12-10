@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -87,6 +88,15 @@ async def test_upload_runs_pipeline_and_makes_cuts(client, sample_video):
     assert (await client.get(f"/api/projects/{pid}/media/draft.mp4")).status_code == 200
     assert (await client.get(f"/api/projects/{pid}/media/proxy.mp4")).status_code == 200
     assert (await client.get(f"/api/projects/{pid}/media/source")).status_code == 404  # original is never served
+
+    # 9:16: test pattern has no face -> centre crop, full height of the 360p source
+    assert json.loads((client.app.state.settings.data_dir / "projects" / pid / "faces.json").read_text()) == [None] * 6
+    assert (await client.post(f"/api/projects/{pid}/render/export_916")).status_code == 202
+    p = (await client.get(f"/api/projects/{pid}")).json()
+    assert p["renders"]["export_916"]["state"] == "ready", p["renders"]
+    r = await client.get(f"/api/projects/{pid}/media/export_916.mp4")
+    assert r.status_code == 200 and "export_916.mp4" in r.headers["content-disposition"]
+    assert duration_of(client.app, pid, "export_916.mp4") == pytest.approx(4.2, abs=0.15)
 
 
 def duration_of(app, pid: str, name: str) -> float:

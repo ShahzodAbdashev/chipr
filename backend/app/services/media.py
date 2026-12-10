@@ -3,7 +3,12 @@ import asyncio
 import json
 import math
 import re
+import statistics
+import subprocess
 from pathlib import Path
+
+# MediaPipe BlazeFace full range (Apache-2.0): short range misses a speaker sitting 2 m+ from the camera
+FACE_MODEL = Path(__file__).resolve().parents[1] / "assets" / "blaze_face_full_range.tflite"
 
 
 class MediaError(RuntimeError):
@@ -103,12 +108,52 @@ def parse_brightness(text: str) -> float | None:
 
 async def visual_signals(proxy: Path) -> tuple[list[float], float | None]:
     """One pass at 2 small frames/s: motion per second + average brightness (0-255)."""
-    # ponytail: scene score as motion; MediaPipe face presence when we add the vision step
     out, _ = await _run(
         "ffmpeg", "-v", "error", "-i", str(proxy), "-an",
         "-vf", "fps=2,scale=160:-2,signalstats,select='gte(scene,0)',metadata=print:file=-", "-f", "null", "-",
     )
     return parse_motion(out), parse_brightness(out)
+
+
+Face = tuple[float, float, float] | None  # centre x, centre y, width; all 0-1 of the frame
+
+
+def _detect_faces(proxy: Path, w: int, h: int) -> list[Face]:
+    """Biggest face per frame at 2 fps, read as raw RGB from ffmpeg one frame at a time (long videos stay small)."""
+    import mediapipe as mp  # heavy import, only when a video is analyzed
+    import numpy as np
+    from mediapipe.tasks.python import BaseOptions, vision
+
+    opts = vision.FaceDetectorOptions(base_options=BaseOptions(model_asset_path=str(FACE_MODEL)),
+                                      min_detection_confidence=0.5)
+    proc = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(proxy), "-an", "-vf", f"fps=2,scale={w}:{h}",
+                             "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
+    out: list[Face] = []
+    assert proc.stdout is not None
+    with vision.FaceDetector.create_from_options(opts) as det, proc:
+        while len(buf := proc.stdout.read(w * h * 3)) == w * h * 3:
+            img = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.frombuffer(buf, np.uint8).reshape(h, w, 3))
+            boxes = [d.bounding_box for d in det.detect(img).detections]
+            b = max(boxes, key=lambda b: b.width * b.height, default=None)
+            out.append(None if b is None else ((b.origin_x + b.width / 2) / w, (b.origin_y + b.height / 2) / h, b.width / w))
+    return out
+
+
+def per_second(frames: list[Face], fps: int = 2) -> list[Face]:
+    """2 fps detections -> one face per second (median of the frames that saw one) or None."""
+    out: list[Face] = []
+    for i in range(0, len(frames), fps):
+        seen = [f for f in frames[i:i + fps] if f]
+        out.append(tuple(round(statistics.median(v), 3) for v in zip(*seen)) if seen else None)  # type: ignore[misc]
+    return out
+
+
+async def face_track(proxy: Path) -> list[Face]:
+    """Per-second face track of the proxy: [(x, y, size) or None]. Screen recordings give mostly None."""
+    meta = await probe(proxy)
+    w = 320
+    h = max(2, round(meta["height"] * w / meta["width"] / 2) * 2)
+    return per_second(await asyncio.to_thread(_detect_faces, proxy, w, h))
 
 
 def _astats(stderr: str) -> dict[str, float]:

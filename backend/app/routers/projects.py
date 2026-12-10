@@ -19,7 +19,8 @@ router = APIRouter(prefix="/api/projects", tags=["projects"])
 
 VIDEO_EXT = {".mp4", ".mov", ".webm", ".mkv", ".m4v"}
 MEDIA_FILES = {"proxy.mp4": "video/mp4", "draft.mp4": "video/mp4", "export.mp4": "video/mp4",
-               "draft.srt": "application/x-subrip", "export.srt": "application/x-subrip"}
+               "export_916.mp4": "video/mp4", "draft.srt": "application/x-subrip",
+               "export.srt": "application/x-subrip", "export_916.srt": "application/x-subrip"}
 
 Session = Annotated[AsyncSession, Depends(get_session)]
 

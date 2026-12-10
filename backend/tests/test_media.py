@@ -111,6 +111,40 @@ def test_out_size_keeps_aspect_and_even():
     assert render.out_size(1081, 1921, 1080) == (606, 1080)
 
 
+def test_face_track_median_and_clamped_crop():
+    frames = [(0.4, 0.5, 0.1), None, None, None, (0.9, 0.2, 0.1), (0.7, 0.4, 0.3)]
+    assert media.per_second(frames) == [(0.4, 0.5, 0.1), None, (0.8, 0.3, 0.2)]
+    faces = [[0.2, 0.5, 0.1], None, [0.3, 0.4, 0.1], [0.9, 0.4, 0.1], None]
+    assert render.face_at(faces, 0, 3.5) == pytest.approx((0.3, 0.4))  # median: the 0.9 outlier is ignored
+    assert render.face_at(faces, 1.2, 1.8) == (0.5, 0.5)  # no face: frame centre
+    assert render.face_at([], 0, 10) == (0.5, 0.5)        # screen recording
+    # 16:9 -> 9:16 keeps the full height, the window centred on the face ...
+    fw, fh, x, y = render.crop_box(16 / 9, 9 / 16, 1.0, 0.5, 0.5)
+    assert (fw, fh, y) == (pytest.approx(0.3164, abs=1e-4), 1.0, 0.0) and x == pytest.approx(0.5 - fw / 2)
+    # ... and never leaves the frame
+    assert render.crop_box(16 / 9, 9 / 16, 1.0, 0.95, 0.5)[2] == pytest.approx(1 - fw)
+    assert render.crop_box(16 / 9, 9 / 16, 1.0, 0.0, 0.5)[2] == 0.0
+    # a 16:9 zoom centres on the face, clamped at the edges; no zoom = whole frame
+    assert render.crop_box(16 / 9, 16 / 9, 1.25, 0.3, 0.5) == pytest.approx((0.8, 0.8, 0.0, 0.1))
+    assert render.crop_box(16 / 9, 16 / 9, 1.25, 0.55, 0.45) == pytest.approx((0.8, 0.8, 0.15, 0.05))
+    assert render.crop_box(16 / 9, 16 / 9, 1.0, 0.3, 0.5) == (1.0, 1.0, 0.0, 0.0)
+
+
+async def test_face_track_sees_no_face_in_a_test_pattern(tmp_path):
+    assert await media.face_track(gen_video(tmp_path / "v.mp4", 2)) == [None, None]  # -> centre crops
+
+
+async def test_render_916_crops_around_the_face(tmp_path):
+    video = gen_video(tmp_path / "v.mp4", 4)
+    tl = timeline.build([op("cut", 1, 2), op("emphasis", 3, 4, zoom=1.2)], 4)
+    dst = tmp_path / "out.mp4"
+    faces = [[0.9, 0.5, 0.1], None, None, [0.2, 0.4, 0.1]]
+    dur = await render.render(tl, [], video, None, dst, 320, 180, "25", FONTS, 1920, 20, faces, 9 / 16)
+    meta = await media.probe(dst)
+    assert (meta["width"], meta["height"]) == (100, 180)  # 180 * 9/16 rounded to even, no upscaling
+    assert dur == pytest.approx(3.0) and probe_durations(dst)["video"] == pytest.approx(3.0, abs=0.08)
+
+
 def test_caption_font_is_shipped_and_named_in_styles():
     assert (FONTS / "Manrope-Bold.ttf").is_file() and (FONTS / "OFL.txt").is_file()
     assert "Style: Cap,Manrope," in overlays.build_ass(timeline.build([], 1), [], 1280, 720)
