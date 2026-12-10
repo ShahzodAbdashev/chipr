@@ -11,9 +11,9 @@ main, never merge, never delete issues.
 
 ## One iteration
 
-0. **Lock**: `tmp/board-loop.lock` holds `<issue> <role> <ISO time>` of the agent now running. If it exists, is
+0. **Lock**: `tmp/board-loop.lock` holds one line `<issue> <role> <ISO time>` per running agent. If a line is
    younger than 3 h, and that agent has not reported back yet (no completion notification for it in this session),
-   do nothing this iteration: reply "busy: <lock>" and stop. Write the lock right before spawning an agent, delete it
+   that lane is taken. If every lane is taken (or the only free lane has no task that can run), reply "busy: <lock>" and stop. Write the lock right before spawning an agent, delete it
    when the agent reports. Older than 3 h or no such agent alive (e.g. after a usage-limit stop) = stale: delete it and
    go on; step 3 resumes the work.
 1. **Look**: `scripts/board.sh list`; `gh pr list --state all --search "is:pr author:@me" --limit 30`.
@@ -25,7 +25,7 @@ main, never merge, never delete issues.
 4. **Pick**: if a builder lane is free, `n=$(scripts/board.sh next)`. A task whose **Depends on** issues are not yet
    merged may still start: the builder branches from the dependency's PR branch and says "stacked on #m" in the PR.
    `scripts/board.sh move <n> doing "ui-builder started"`, then spawn **ui-builder** with: issue `<n>`,
-   `E2E_WEB_PORT=5181 E2E_API_PORT=8011 CHIPR_TEST_DB=chipr_e2e_loop`. On `BLOCKED:` → `move <n> blocked "<reason>"`
+   the free lane's ports and DB (table below). On `BLOCKED:` → `move <n> blocked "<reason>"`
    and pick the next task.
 5. **Verify**: spawn **ui-verifier** with the PR, worktree and `VERIFY_SLOT=3`.
    - `VERDICT: PASS` → `scripts/board.sh move <n> verify "UI verified, PR #<pr> ready for review"`.
