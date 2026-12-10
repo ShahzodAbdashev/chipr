@@ -22,7 +22,7 @@ main, never merge, never delete issues.
 3. **Resume** before starting new work (oldest first):
    - `doing` with a PR open → spawn `ui-verifier` on it (step 5).
    - `doing` without a PR → spawn `ui-builder` again for that issue; it reuses `../chipr-wt/<n>` if present.
-4. **Pick**: if nothing is in `doing`, `n=$(scripts/board.sh next)`. A task whose **Depends on** issues are not yet
+4. **Pick**: if a builder lane is free, `n=$(scripts/board.sh next)`. A task whose **Depends on** issues are not yet
    merged may still start: the builder branches from the dependency's PR branch and says "stacked on #m" in the PR.
    `scripts/board.sh move <n> doing "ui-builder started"`, then spawn **ui-builder** with: issue `<n>`,
    `E2E_WEB_PORT=5181 E2E_API_PORT=8011 CHIPR_TEST_DB=chipr_e2e_loop`. On `BLOCKED:` → `move <n> blocked "<reason>"`
@@ -33,7 +33,15 @@ main, never merge, never delete issues.
      rounds per task, then `move <n> blocked "verification keeps failing: <summary>"`.
 6. **Report** one line: what moved, PR links, what is next.
 
-Run agents one at a time (one e2e port set, one verify slot), so iterations never fight over ports or databases.
+Up to two builders and one verifier run at once, each with its own ports and database so they never collide:
+
+| Lane | Ports (web/api) | DB / slot |
+|---|---|---|
+| builder A | 5181 / 8011 | `chipr_e2e_loop` |
+| builder B | 5182 / 8012 | `chipr_e2e_loop2` |
+| verifier | 5903 / 8903 | `VERIFY_SLOT=3` |
+
+Only tasks that touch different files run in parallel (different screens); a task that depends on an unmerged one waits for a free lane. The lock file has one line per running agent.
 
 ## Stopping
 
