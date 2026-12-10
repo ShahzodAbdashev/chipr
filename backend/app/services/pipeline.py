@@ -123,6 +123,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
             silences: list[tuple[float, float]] = []
             ops: list[Op] = []
             audio_m: dict | None = None
+            degraded: list[str] = []  # steps that failed: the draft is rule cuts only there, and the user is told
             if not meta["has_audio"]:
                 for step in ("speech", "sound", "tone"):
                     await emit(step, "skipped", 100, "Video has no sound")
@@ -138,6 +139,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                     except Exception as e:  # speech is optional: keep going with silence cuts
                         log.exception("scribe failed")
                         await emit("speech", "failed", 100, f"Transcript failed: {type(e).__name__}")
+                        degraded.append("transcript")
                 elif (seed := seed_transcript(settings, d / "source")) is not None:
                     # development without Scribe: a known video (scripts/make_seed.py) brings its own transcript
                     (d / "transcript.json").write_text(seed.read_text())
@@ -188,12 +190,13 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                     cuts = planner.apply_verdicts(ans, cuts)
                     ai = planner.cleanup_ops(ans, words, dur)
                     notes = planner.cleanup_notes(ans, words)
-                    summary = str(ans.get("summary", ""))[:300]
+                    summary = planner.times(str(ans.get("summary", "")), words)[:300]
                     cuts = sorted(cuts + ai, key=lambda o: o.start)
                     await emit("cut", "done", 100, f"{len(cuts)} cuts · {len(ai)} from AI · {len(notes)} notes")
                 except Exception as e:  # AI is a bonus: rule cuts still make a draft
                     log.exception("cleanup failed")
                     await emit("cut", "failed", 100, f"AI cleanup failed: {type(e).__name__}")
+                    degraded.append("AI cleanup")
                 await emit("animation", "working", 40, "AI: picking moments to explain visually, writing the report")
                 try:
                     ans = await llm.ask_json(planner.enhance_prompt(words, cuts, notes, dur), settings)
@@ -204,6 +207,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                 except Exception as e:  # AI is a bonus: the draft still renders
                     log.exception("enhance failed")
                     await emit("animation", "failed", 100, f"AI enhance failed: {type(e).__name__}")
+                    degraded.append("AI animations and report")
             else:
                 await emit("animation", "skipped", 100, "Needs a transcript and LLM_BACKEND")
             ops += cuts
@@ -216,7 +220,7 @@ async def run(project_id: str, sm: async_sessionmaker[AsyncSession], settings: S
                 s.add(EditOp(project_id=project_id, op_id=f"op{i}", agent=op.agent, kind=op.kind,
                              start=round(op.start, 3), end=round(op.end, 3), params=op.params, why=op.why,
                              confidence=op.confidence, mode=op.mode, signals=op.signals))
-            p.report = {**ai_report, "summary": summary, "notes": notes,
+            p.report = {**ai_report, "summary": summary, "notes": notes, "degraded": degraded,
                         "quality": quality.quality_report(meta, audio_m, brightness)}
             await s.commit()
             s.expire(p, ["ops"])

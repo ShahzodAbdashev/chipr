@@ -11,7 +11,7 @@ export interface ApiOp {
 }
 export interface RenderState { state: 'queued' | 'rendering' | 'ready' | 'failed'; version?: number; duration?: number; error?: string }
 export interface Report {
-  summary?: string; topic?: string; title?: string; description?: string
+  summary?: string; degraded?: string[]; topic?: string; title?: string; description?: string
   chapters?: { at: number; title: string }[]
   format?: { main: string; why: string; clips: { start: number; end: number; why: string }[] }
   suggestions?: { at: number | null; text: string }[]
