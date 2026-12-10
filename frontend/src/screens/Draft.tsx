@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Logo, Icon } from '../ui'
-import { editWords, getTimeline, mmss, projectPatch, span, startRender, waitRender, type OpChange, type Report } from '../api'
+import { editWords, getTimeline, mmss, projectPatch, rejectWordFix, span, startRender, waitRender, type OpChange, type Report } from '../api'
 import { useStore, type Edit, type Decision, type Project } from '../store'
 import { removes, rows, seekTo, suggestions, SURE, type Group } from '../review'
 import type { ApiTimeline } from '../timeline'
-import { CaptionLine, OpEdit, editable } from './EditForms'
-import { isEdited } from '../edits'
+import { CaptionLine, CaptionStyleRow, OpEdit, editable } from './EditForms'
+import { isEdited, suggestedEdits } from '../edits'
 import './Draft.css'
 
 const EXAMPLES = ['make the intro faster', 'remove that animation', 'add subtitles in English', 'use calmer music']
@@ -239,6 +239,13 @@ export default function Draft() {
   const picked = suggestions(EDITS, dec, acceptAll)
   const weak = suggestions(EDITS, dec, true).length - suggestions(EDITS, dec, false).length
   const accept = () => { saveAll(picked.map((e) => e.id), 'keep', `${picked.length} suggestions`); setAccepting(false) }
+  // AI caption fixes (#80): reject leaves the video as it is; caption style (#81) lives on the captions op
+  const rejectFix = (i: number) => rejectWordFix(project.projectId!, i).then(async () => {
+    setTl(await getTimeline(project.projectId!))
+    setSaid('Saved · AI caption fix rejected')
+  })
+  const fixes = tl ? suggestedEdits(tl.lines) : []
+  const capOp = EDITS.find((e) => e.op?.kind === 'captions')?.op
 
   // review list: rows, and the flat order J/K walk through (open groups: the group, then its cards)
   const list = rows(EDITS, reviewFirst)
@@ -396,8 +403,13 @@ export default function Draft() {
           <div id="dr-panel" className="dr-panel" role={live ? 'tabpanel' : undefined} aria-labelledby={live ? `dr-tab-${tab}` : undefined}>
           {tab === 'report' ? <ReportPanel r={project.report} onSeek={seek} /> : tab === 'captions' ? <div className="dr-captions">
             {!tl ? <p className="dr-hint">Loading the captions…</p> : !tl.lines.length ? <p className="dr-hint">No captions · the video has no transcript</p> : <>
+              {capOp && <CaptionStyleRow op={capOp} change={(c) => change(capOp.op_id, c)} />}
               <p className="dr-hint">Fix a wrong word: Edit, change it, Save. Then Update draft. Times are in the draft.</p>
-              {tl.lines.map((l) => <CaptionLine key={`${l.start}-${l.words?.[0]?.i ?? l.text}`} line={l} onSeek={(t) => seek(t, 'after')} save={saveWords} />)}
+              {!!fixes.length && <div className="dr-aside__row">
+                <span className="dr-hint">AI found {fixes.length} possible {fixes.length === 1 ? 'mistake' : 'mistakes'} · highlighted, click one to check</span>
+                <button className="btn btn--sm" onClick={() => saveWords(fixes).catch((e: Error) => setSaveError(e.message))}>Accept all ({fixes.length})</button>
+              </div>}
+              {tl.lines.map((l) => <CaptionLine key={`${l.start}-${l.words?.[0]?.i ?? l.text}`} line={l} onSeek={(t) => seek(t, 'after')} save={saveWords} reject={rejectFix} />)}
             </>}
           </div> : <>
           {(anims >= animCap || !!dropped.length) && <div className="dr-banner">

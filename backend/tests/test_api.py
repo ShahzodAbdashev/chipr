@@ -1,53 +1,9 @@
-import hashlib
 import json
-import os
 import subprocess
-from pathlib import Path
 
-import httpx
 import pytest
 
-from app.config import Settings
-from app.db import Base, make_sessionmaker
 from app.main import create_app
-from scripts.fresh_db import main as fresh_db
-
-# one DB per checkout (worktrees run in parallel), dropped at the end; CHIPR_TEST_DB overrides
-TEST_DB = os.environ.get("CHIPR_TEST_DB") or "chipr_test_" + hashlib.sha1(str(Path(__file__).resolve()).encode()).hexdigest()[:8]
-
-
-@pytest.fixture(scope="session")
-async def client(tmp_path_factory):
-    await fresh_db(TEST_DB)
-    settings = Settings(
-        database_url=f"postgresql+asyncpg://chipr:chipr@127.0.0.1:54329/{TEST_DB}",
-        data_dir=tmp_path_factory.mktemp("data"),
-        elevenlabs_api_key="",
-        _env_file=None,  # never the developer's backend/.env keys
-    )
-    sm = make_sessionmaker(settings.database_url)
-    async with sm.kw["bind"].begin() as c:
-        await c.run_sync(Base.metadata.create_all)
-    app = create_app(settings)
-    async with (app.router.lifespan_context(app),
-                httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c):
-        c.app = app
-        yield c
-    await sm.kw["bind"].dispose()
-    await fresh_db(TEST_DB, create=False)
-
-
-@pytest.fixture(scope="session")
-def sample_video(tmp_path_factory) -> Path:
-    # 6 s: silent 0-2 s, tone 2-4 s, silent 4-6 s
-    out = tmp_path_factory.mktemp("v") / "lesson.mp4"
-    subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=25:duration=6",
-         "-f", "lavfi", "-i", "aevalsrc=if(between(t\\,2\\,4)\\,0.5*sin(2*PI*440*t)\\,0):s=16000:d=6",
-         "-shortest", "-c:v", "libx264", "-c:a", "aac", str(out)],
-        check=True,
-    )
-    return out
 
 
 async def test_upload_runs_pipeline_and_makes_cuts(client, sample_video):
@@ -135,6 +91,8 @@ async def test_ai_path_with_fake_scribe_and_claude(client, sample_video, monkeyp
     async def fake_ask(prompt, _settings, usage=None):
         prompts.append(prompt)
         usage.append({"model": "opus", "input_tokens": 1000, "output_tokens": 200, "usd": 0.008})
+        if "proofread the captions" in prompt:
+            return {"fixes": [{"i": 6, "w": "yozamiz!", "why": "punctuation", "confidence": 0.6}]}
         if "clean up a raw" in prompt:
             return {"summary": "Short intro, repeat at words 2-3.", "verdicts": {"r1": "cut"},
                     "edits": [{"kind": "cut", "from": 2, "to": 2, "reason": "repeat", "why": "said twice", "confidence": 0.9}],
@@ -165,14 +123,16 @@ async def test_ai_path_with_fake_scribe_and_claude(client, sample_video, monkeyp
     assert by_kind["title"][0]["mode"] == "proposed"
     lines = (await client.get(f"/api/projects/{pid}/timeline")).json()["lines"]
     assert lines and "eee" not in " ".join(x["text"] for x in lines)  # filler is cut, not captioned
-    assert "0:Salom" in prompts[0] and "2:bugun" not in prompts[1]  # enhance sees the cleaned transcript
+    assert "0:Salom" in prompts[0] and "2:bugun" not in prompts[2]  # enhance sees the cleaned transcript
+    assert "2:bugun" not in prompts[1] and "3:bugun" in prompts[1]  # proofreading too (#80)
     assert p["report"]["notes"][0]["type"] == "forgot" and p["report"]["topic"] == "REST API"
     assert p["report"]["summary"] == "Short intro, repeat at 00:02–00:02." and p["report"]["degraded"] == []
     assert p["renders"]["draft"]["state"] == "ready"
     cost = p["report"]["cost"]  # #44: Claude tokens per step + Scribe audio seconds, USD from config prices
     assert cost["steps"]["cleanup"]["input_tokens"] == 1000 and cost["steps"]["enhance"]["usd"] == 0.008
     assert cost["steps"]["speech"]["audio_s"] == pytest.approx(6.0, abs=0.1)
-    assert cost["usd"] == pytest.approx(0.016 + 6 / 3600 * 0.40, abs=1e-4)
+    assert cost["steps"]["correct"]["usd"] == 0.008  # the caption check (#80)
+    assert cost["usd"] == pytest.approx(0.024 + 6 / 3600 * 0.40, abs=1e-4)
 
     # keep the proposed title -> it is in the next render's subtitles
     await client.patch(f"/api/projects/{pid}/ops/{by_kind['title'][0]['op_id']}", json={"decision": "keep"})
@@ -184,7 +144,7 @@ async def test_ai_path_with_fake_scribe_and_claude(client, sample_video, monkeyp
     assert p["renders"]["export"]["state"] == "ready"
 
 
-@pytest.mark.logged_errors("cleanup failed", "enhance failed")
+@pytest.mark.logged_errors("cleanup failed", "caption check failed", "enhance failed")
 async def test_failed_ai_steps_are_listed_in_the_report(client, sample_video, monkeypatch):
     """Claude down: the draft still renders from rule cuts, and the report says what is missing (#19)."""
     from app.services import llm, scribe
@@ -204,7 +164,7 @@ async def test_failed_ai_steps_are_listed_in_the_report(client, sample_video, mo
         pid = (await client.post("/api/projects", files={"file": ("l.mp4", f, "video/mp4")})).json()["id"]
     p = (await client.get(f"/api/projects/{pid}")).json()
     assert p["status"] == "ready" and p["renders"]["draft"]["state"] == "ready"
-    assert p["report"]["degraded"] == ["AI cleanup", "AI animations and report"]
+    assert p["report"]["degraded"] == ["AI cleanup", "AI caption check", "AI animations and report"]
 
 
 async def test_upload_is_streamed_into_the_project_once(client, sample_video):
@@ -709,7 +669,7 @@ async def test_user_fixes_caption_words(client, sample_video, monkeypatch):
     assert r.json() == {"changed": 2}
     lines = (await client.get(f"/api/projects/{pid}/timeline")).json()["lines"]
     said = [w for ln in lines for w in ln["words"]]
-    assert {"i": 2, "w": "Bugun!"} in said and all(w["i"] != 4 for w in said)
+    assert {"i": 2, "w": "Bugun!"} in said and {"i": 4, "w": "API", "hidden": True} in said  # restorable (#79)
     text = " ".join(ln["text"] for ln in lines)
     assert "Bugun!" in text and "API" not in text and "REST" in text
 

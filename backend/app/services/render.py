@@ -108,7 +108,7 @@ async def _piece(seg: Seg, box: tuple[float, float, float, float], video: Path, 
 async def render(tl: Timeline, words: list[dict], video: Path, audio: Path | None, dst: Path,
                  width: int, height: int, fps: str, fonts_dir: Path, max_h: int = 720, crf: int = 23,
                  faces: list | None = None, aspect: float | None = None, progress: Progress | None = None) -> float:
-    """Render the timeline to dst (mp4) + a sibling .srt. Returns the output duration.
+    """Render the timeline to dst (mp4) + sibling .srt and .ass (the burned-in subtitles). Returns the output duration.
 
     aspect (e.g. 9/16) crops every piece around the speaker's face; zoomed pieces also centre on the face.
     progress(0-1) is awaited one call at a time: pieces done by output length, then the final pass by ffmpeg's out_time."""
@@ -164,6 +164,7 @@ async def render(tl: Timeline, words: list[dict], video: Path, audio: Path | Non
                              "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-movflags", "+faststart", "-f", "mp4", str(tmp)],
                              tl.duration, lambda x: step(PIECES_SHARE + (1 - PIECES_SHARE) * x))
         tmp.replace(dst)  # the old draft stays playable until the new one is complete
+        shutil.copyfile(work / "subs.ass", dst.with_suffix(".ass"))  # what was burned in, e.g. draft.ass (#79)
         return tl.duration
     finally:
         shutil.rmtree(work, ignore_errors=True)

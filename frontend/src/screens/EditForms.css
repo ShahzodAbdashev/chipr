@@ -16,3 +16,26 @@
 .ef-at { font-size: 12px; flex: none; }
 .ef-line__text { flex: 1; min-width: 0; font-size: 13px; line-height: 19px; }
 .ef-badge { background: var(--color-accent-soft); color: var(--color-accent-light); }
+/* caption words: AI fix to review (#80), hidden word to bring back (#79) */
+.ef-w { padding: 0 2px; border: 0; border-radius: 4px; font: inherit; color: inherit; background: none; cursor: pointer; }
+.ef-w--sug { background: rgba(255, 214, 69, 0.18); box-shadow: inset 0 -2px 0 #FFD645; }
+.ef-w--sug[aria-expanded="true"] { background: rgba(255, 214, 69, 0.35); }
+.ef-w--hidden { color: var(--color-fg-subtle); }
+.ef-sug { padding: 8px 10px; border-radius: 8px; background: var(--color-surface); border: 1px solid var(--color-border); }
+.ef-sug__text { flex: 1; min-width: 0; font-size: 12px; line-height: 17px; }
+/* caption style (#81): segmented buttons and a 16:9 preview line, sizes/positions as overlays.py draws them */
+.ef-style { display: flex; flex-direction: column; gap: 6px; padding: 10px 0 12px; border-bottom: 1px solid var(--color-border); }
+.ef-style__label { min-width: 64px; }
+.ef-style .btn.is-on { background: #fff; color: #000; }
+.ef-preview { position: relative; width: 100%; max-width: 320px; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden;
+  container-type: inline-size; background: linear-gradient(135deg, #2a3442, #0b0f14); }
+.ef-preview__line { position: absolute; left: 6%; right: 6%; bottom: 7%; text-align: center; font-weight: 800; color: #fff;
+  font-size: 3.1cqw; text-shadow: 0 0 2px #141414, 0 0 2px #141414; }
+.ef-preview--lower .ef-preview__line { bottom: 20%; }
+.ef-preview--top .ef-preview__line { bottom: auto; top: 7%; }
+.ef-preview--s .ef-preview__line { font-size: 2.5cqw; }
+.ef-preview--l .ef-preview__line { font-size: 3.8cqw; }
+.ef-preview--blue .ef-preview__hl { color: #3F9CFB; }
+.ef-preview--yellow .ef-preview__hl { color: #FFD645; }
+.ef-preview--white .ef-preview__line { color: #A0A0A0; }
+.ef-preview--white .ef-preview__hl { color: #fff; }

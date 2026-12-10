@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon, Logo } from '../ui'
 import { useStore } from '../store'
-import { editWords, getProject, getTimeline, mmss, projectPatch, startRender, waitRender, type ApiOp, type ApiProject, type OpChange } from '../api'
+import { editWords, getProject, getTimeline, mmss, projectPatch, rejectWordFix, startRender, waitRender, type ApiOp, type ApiProject, type OpChange } from '../api'
 import { buildTracks, ticks, toOut, type ApiTimeline, type Clip, type Kind } from '../timeline'
 import { CaptionLine, OpEdit, editable } from './EditForms'
 import { isEdited } from '../edits'
@@ -260,7 +260,7 @@ function LiveEditor({ id }: { id: string }) {
               </div>}
               {selLine && <div className="ed-prop" aria-label="Selected caption line">
                 <span className="ed-muted">Caption line</span>
-                <CaptionLine key={sel} line={selLine} onSeek={seek} save={saveWords} />
+                <CaptionLine key={sel} line={selLine} onSeek={seek} save={saveWords} reject={async (i) => { await rejectWordFix(id, i); await load() }} />
               </div>}
             </div>
           )}

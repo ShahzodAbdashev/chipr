@@ -58,6 +58,10 @@ class WordsUpdate(BaseModel):
     edits: list[WordEdit]
 
 
+class WordReject(BaseModel):
+    i: int  # transcript word number of the AI caption fix the user rejects
+
+
 class ProjectRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str

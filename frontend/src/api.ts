@@ -107,6 +107,14 @@ export async function editWords(id: string, edits: { i: number; w: string }[]): 
   return (await r.json()).changed
 }
 
+// Say no to an AI caption fix (accepting one = editWords with its word)
+export async function rejectWordFix(id: string, i: number): Promise<void> {
+  const r = await fetch(`${API}/api/projects/${id}/word-suggestions/reject`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ i }),
+  })
+  if (!r.ok) throw new Error(safeDetail(await r.text()) ?? `Not saved (${r.status})`)
+}
+
 type Which = 'draft' | 'export' | 'export_916'
 
 export async function startRender(id: string, which: Which): Promise<void> {

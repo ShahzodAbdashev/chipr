@@ -8,7 +8,7 @@ import uuid
 from collections.abc import AsyncIterator
 from fractions import Fraction
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, Response
@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import repo
 from app.config import Settings
 from app.db import DecisionLog, EditOp, Project, get_session
-from app.schemas import OpRead, OpUpdate, ProjectRead, WordsUpdate
+from app.schemas import OpRead, OpUpdate, ProjectRead, WordReject, WordsUpdate
 from app.services import media, overlays, pipeline, timeline
 
 
@@ -37,7 +37,8 @@ router = APIRouter(prefix="/api/projects", tags=["projects"], dependencies=[Depe
 VIDEO_EXT = {".mp4", ".mov", ".webm", ".mkv", ".m4v"}
 MEDIA_FILES = {"proxy.mp4": "video/mp4", "draft.mp4": "video/mp4", "export.mp4": "video/mp4",
                "export_916.mp4": "video/mp4", "draft.srt": "application/x-subrip",
-               "export.srt": "application/x-subrip", "export_916.srt": "application/x-subrip"}
+               "export.srt": "application/x-subrip", "export_916.srt": "application/x-subrip",
+               "draft.ass": "text/plain; charset=utf-8"}  # the burned-in captions + animations, as proof (#79)
 
 Session = Annotated[AsyncSession, Depends(get_session)]
 
@@ -209,7 +210,11 @@ async def decide(project_id: str, op_id: str, body: OpUpdate, s: Session, cfg: C
     start, end = _new_range(op, body, p.duration, pipeline.transcript_words(pipeline.project_dir(cfg, project_id)))
     params = op.params if body.params is None else _new_params(op.kind, op.params, body.params)
     op.start, op.end, op.params, op.decision = start, end, params, "keep"
-    op.signals = {**op.signals, "original": op.signals.get("original", before), "edited": True}  # JSON column: reassign
+    orig = op.signals.get("original", before)
+    if abs(start - orig["start"]) <= 0.01 and abs(end - orig["end"]) <= 0.01 and params == orig["params"]:
+        op.signals = {k: v for k, v in op.signals.items() if k not in ("original", "edited")}  # back to the AI's (#79)
+    else:
+        op.signals = {**op.signals, "original": orig, "edited": True}  # JSON column: reassign
     s.add(DecisionLog(project_id=project_id, op_id=op_id, kind=op.kind, mode=op.mode, confidence=op.confidence,
                       decision="change", signals={**op.signals, "before": before,
                                                   "after": {"start": start, "end": end, "params": params}}))
@@ -228,7 +233,7 @@ def _snap(t: float, words: list[dict]) -> float:
 
 def _new_range(op: EditOp, body: OpUpdate, duration: float, words: list[dict]) -> tuple[float, float]:
     start = op.start if body.start is None else body.start
-    end = op.end if body.end is None else body.end
+    end = min(op.end, duration) if body.end is None else body.end  # stored ends are rounded to 1 ms, maybe past it
     if not 0 <= start < end <= duration:
         raise HTTPException(422, f"The start must be before the end, both between 0 and {duration:.2f} s")
     if op.kind == "cut" or op.signals.get("rule") in ("pause", "filler", "filler_word", "event", "motion"):
@@ -246,6 +251,12 @@ def _new_range(op: EditOp, body: OpUpdate, duration: float, words: list[dict]) -
 
 def _new_params(kind: str, old: dict, new: dict) -> dict:
     """Merged into the old params; every slot checked against the template, nothing shortened silently."""
+    if kind == "captions":  # caption style (#81): the whole style is sent, {} = the default look
+        for k, v in new.items():
+            if v not in overlays.CAPTION_STYLE.get(k, ()):
+                raise HTTPException(422, f"Caption style: '{k}' must be one of "
+                                         f"{', '.join(overlays.CAPTION_STYLE.get(k, ())) or 'nothing'}")
+        return dict(new)
     t = overlays.TEMPLATES.get(kind)
     if t is None:
         raise HTTPException(422, "This edit has no text to change")
@@ -277,6 +288,7 @@ async def edit_words(project_id: str, body: WordsUpdate, s: Session, cfg: Cfg) -
     d = pipeline.project_dir(cfg, project_id)
     words = pipeline.transcript_words(d)
     edits = pipeline.load_word_edits(d)
+    sug = pipeline.load_word_suggestions(d)
     for e in body.edits:
         if not 0 <= e.i < len(words):
             raise HTTPException(422, f"There is no word number {e.i}")
@@ -284,13 +296,38 @@ async def edit_words(project_id: str, body: WordsUpdate, s: Session, cfg: Cfg) -
             edits.pop(str(e.i), None)
         else:
             edits[str(e.i)] = {"w": e.w, "orig": words[e.i]["w"]}
+        if (f := sug.pop(str(e.i), None)) is not None:  # an AI caption fix answered by this edit (#80)
+            s.add(_word_fix_log(project_id, e.i, f, "accept" if e.w == f["w"] else "change", e.w))
     # ponytail: two saves at once = last write wins; a per-project lock if that ever matters
-    tmp = d / f"{pipeline.WORD_EDITS}.tmp"
-    tmp.write_text(json.dumps(edits, ensure_ascii=False))
-    tmp.replace(d / pipeline.WORD_EDITS)
+    pipeline.write_json(d / pipeline.WORD_EDITS, edits)
+    pipeline.write_json(d / pipeline.WORD_SUGGESTIONS, sug)
     await s.execute(update(Project).where(Project.id == project_id).values(last_activity_at=func.now()))  # retention
     await s.commit()
     return {"changed": len(edits)}
+
+
+def _word_fix_log(project_id: str, i: int, f: dict, decision: str, w: str = "") -> DecisionLog:
+    """Accept / reject / change of an AI caption fix, for tuning the proofreading (#80)."""
+    return DecisionLog(project_id=project_id, op_id=f"w{i}", kind="word_fix", mode="proposed",
+                       confidence=float(f.get("confidence", 0.5)), decision=decision,
+                       signals={"orig": f["orig"], "suggested": f["w"], "why": f.get("why", ""),
+                                **({"user": w} if decision == "change" else {})})
+
+
+@router.post("/{project_id}/word-suggestions/reject")
+async def reject_word_fix(project_id: str, body: WordReject, s: Session, cfg: Cfg) -> dict:
+    """The user said no to an AI caption fix: it goes, the word stays as it is."""
+    if await s.get(Project, project_id) is None:
+        raise HTTPException(404, "Project not found")
+    d = pipeline.project_dir(cfg, project_id)
+    sug = pipeline.load_word_suggestions(d)
+    if (f := sug.pop(str(body.i), None)) is None:
+        raise HTTPException(404, "No AI suggestion for this word")
+    pipeline.write_json(d / pipeline.WORD_SUGGESTIONS, sug)
+    s.add(_word_fix_log(project_id, body.i, f, "reject"))
+    await s.execute(update(Project).where(Project.id == project_id).values(last_activity_at=func.now()))  # retention
+    await s.commit()
+    return {"left": len(sug)}
 
 
 @router.get("/{project_id}/timeline")
@@ -306,10 +343,26 @@ async def get_timeline(project_id: str, s: Session, cfg: Cfg) -> dict:
     for g in tl.segs:
         segs.append({"start": g.start, "end": g.end, "rate": g.rate, "zoom": g.zoom, "out_start": round(t, 3)})
         t += g.out_len
-    lines = overlays.caption_lines(tl, pipeline.load_words(pipeline.project_dir(cfg, project_id)))
-    return {"duration": round(tl.duration, 3), "segs": segs,
-            "lines": [{"text": " ".join(x[0] for x in ln), "start": ln[0][1], "end": ln[-1][2],
-                       "words": [{"i": x[3], "w": x[0]} for x in ln]} for ln in lines]}
+    d = pipeline.project_dir(cfg, project_id)
+    sug = pipeline.load_word_suggestions(d)
+
+    def word(x: tuple) -> dict:
+        f = sug.get(str(x[3]))
+        return {"i": x[3], "w": x[0], **({"suggest": {"w": f["w"], "why": f["why"]}} if f else {})}
+
+    out: list[dict[str, Any]] = [{"text": " ".join(x[0] for x in ln), "start": ln[0][1], "end": ln[-1][2], "words": [word(x) for x in ln]}
+           for ln in overlays.caption_lines(tl, pipeline.load_words(d))]
+    # hidden words (""), with their original text, in the line they were said in: the user can bring them back (#79)
+    words = pipeline.transcript_words(d)
+    hidden = [{**words[int(i)], "i": int(i)} for i, e in pipeline.load_word_edits(d).items()
+              if not e["w"] and int(i) < len(words)]
+    for ln_h in overlays.caption_lines(tl, hidden):
+        for w, a, _, i in ln_h:
+            ln = next((x for x in reversed(out) if x["start"] <= a), out[0] if out else None)
+            if ln is None:
+                out.append(ln := {"text": "", "start": a, "end": a, "words": []})
+            ln["words"] = sorted([*ln["words"], {"i": i, "w": w, "hidden": True}], key=lambda v: v["i"])
+    return {"duration": round(tl.duration, 3), "segs": segs, "lines": out}
 
 
 @router.post("/{project_id}/render/{which}", response_model=ProjectRead, status_code=202)

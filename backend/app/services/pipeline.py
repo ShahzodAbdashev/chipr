@@ -21,12 +21,25 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app import repo
 from app.config import Settings
 from app.db import EditOp, JobEvent, Project
-from app.services import calibration, llm, media, overlays, planner, quality, render, rules, scribe, timeline
+from app.services import (
+    calibration,
+    llm,
+    media,
+    overlays,
+    planner,
+    proofread,
+    quality,
+    render,
+    rules,
+    scribe,
+    timeline,
+)
 from app.services.rules import Op
 
 log = logging.getLogger(__name__)
 OVERLAY_KINDS = frozenset(overlays.TEMPLATES)
 WORD_EDITS = "words_edits.json"
+WORD_SUGGESTIONS = "word_suggestions.json"  # AI caption fixes the user has not accepted or rejected yet (#80)
 # which -> (input, output, max height, crf, aspect: None keeps the source's)
 RENDERS = {"draft": ("proxy.mp4", "draft.mp4", 720, 26, None), "export": ("source", "export.mp4", 1080, 20, None),
            "export_916": ("source", "export_916.mp4", 1920, 20, 9 / 16)}
@@ -138,6 +151,28 @@ def load_word_edits(d: Path) -> dict:
     return json.loads(f.read_text()) if f.is_file() else {}
 
 
+def load_word_suggestions(d: Path) -> dict:
+    """{"<i>": {"w", "orig", "why", "confidence"}}"""
+    f = d / WORD_SUGGESTIONS
+    return json.loads(f.read_text()) if f.is_file() else {}
+
+
+def write_json(path: Path, obj: object) -> None:
+    """Atomic: a reader never sees half a file."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False))
+    tmp.replace(path)
+
+
+def save_word_fixes(d: Path, auto: dict[int, dict], suggest: dict[int, dict]) -> None:
+    """Safe fixes go into the caption edits (a word the user already fixed stays theirs), the rest are suggestions."""
+    edits = load_word_edits(d)
+    for i, f in auto.items():
+        edits.setdefault(str(i), {**f, "auto": True})
+    write_json(d / WORD_EDITS, edits)
+    write_json(d / WORD_SUGGESTIONS, {str(i): f for i, f in suggest.items() if str(i) not in edits})
+
+
 def load_words(d: Path) -> list[dict]:
     """Caption words: user fixes applied, hidden words left out, "i" = index in the transcript.
     Cuts and Claude ran on transcript_words; only captions/srt see these."""
@@ -175,7 +210,7 @@ async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], s
             await repo.add_event(s, project_id, step, status, pct, msg)
 
         user_msg = BAD_FILE
-        spend: dict[str, list[dict]] = {"cleanup": [], "enhance": []}  # Claude usage per step (#44)
+        spend: dict[str, list[dict]] = {"cleanup": [], "correct": [], "enhance": []}  # Claude usage per step (#44)
         scribe_s = 0.0
         costed = False  # this attempt's cost is in p.costs
         try:
@@ -281,6 +316,20 @@ async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], s
                     log.exception("cleanup failed")
                     await emit("cut", "failed", 100, f"AI cleanup failed: {type(e).__name__}")
                     degraded.append("AI cleanup")
+                # 5c · captions: safe fixes by code, then Claude proofreads the kept words (#80)
+                await emit("speech", "working", 60, "AI: checking caption spelling and misheard words")
+                keep = planner.kept_words(words, [o for o in cuts if o.kind == "cut" and o.mode == "auto"])
+                safe = proofread.safe_fixes(words, keep)
+                save_word_fixes(d, safe, {})
+                try:
+                    ans = await llm.ask_json(proofread.prompt(words, keep), settings, usage=spend["correct"])
+                    auto, sug = proofread.fixes(ans, words, keep)
+                    save_word_fixes(d, auto, sug)
+                    await emit("speech", "done", 100, f"Captions: {len(safe) + len(auto)} fixed · {len(sug)} suggested")
+                except Exception as e:  # captions keep the transcript's words
+                    log.exception("caption check failed")
+                    await emit("speech", "failed", 100, f"AI caption check failed: {type(e).__name__}")
+                    degraded.append("AI caption check")
                 await emit("animation", "working", 40, "AI: picking moments to explain visually, writing the report")
                 try:
                     ans = await llm.ask_json(planner.enhance_prompt(words, cuts, notes, dur), settings,
@@ -342,7 +391,7 @@ async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], s
             log.exception("pipeline failed for %s", project_id)
             await s.rollback()
             p.status = "failed"
-            if not costed and (spend["cleanup"] or spend["enhance"] or scribe_s):  # paid calls of a failed run count
+            if not costed and (any(spend.values()) or scribe_s):  # paid calls of a failed run count
                 await s.refresh(p, ["costs"])
                 p.costs = [*(p.costs or []), cost_report(spend, scribe_s, settings)]
             await s.commit()
