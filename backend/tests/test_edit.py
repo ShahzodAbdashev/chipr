@@ -114,7 +114,7 @@ def test_user_text_never_shows_word_numbers():
     assert r["suggestions"][0]["text"] == "Re-record 00:08–00:09" and r["format"]["why"] == "00:10 is the hook"
     n = planner.cleanup_notes({"notes": [{"at": 4, "type": "move", "text": "(words 5-6) belongs after word 1"}]}, WORDS)
     assert n[0]["text"] == "(00:05–00:06) belongs after 00:01"
-    ops = planner.cleanup_ops({"edits": [{"kind": "cut", "from": 1, "to": 2, "why": "repeat of words 3-4", "confidence": 0.9}]}, WORDS)
+    ops = planner.cleanup_ops({"edits": [{"kind": "cut", "from": 1, "to": 2, "why": "repeat of words 3-4", "confidence": 0.9}]}, WORDS, 60.0)
     assert ops[0].why == "repeat of 00:03–00:04"
 
 
