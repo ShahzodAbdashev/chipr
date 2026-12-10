@@ -28,6 +28,18 @@ class OpRead(BaseModel):
         """The AI's start/end/params before the user's first change."""
         return self.signals.get("original")
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def inside(self) -> str | None:
+        """op_id of the larger cut suggestion this smaller one sits in (#82)."""
+        return self.signals.get("inside")
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def conflicts_with(self) -> str | None:
+        """op_id of the cut suggestion that drops this animation if kept (#82)."""
+        return self.signals.get("conflicts_with")
+
 
 class OpUpdate(BaseModel):
     """Only decision: keep/undo as before. Any of start/end/params: the user changed the edit."""

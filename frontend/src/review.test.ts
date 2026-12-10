@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Edit } from './store'
-import { rank, rows, seekTo } from './review'
+import type { Group } from './review'
+import type { ApiOp } from './api'
+import { rank, removes, rows, seekTo, suggestions } from './review'
 import type { ApiTimeline } from './timeline'
 
 const ed = (id: string, title: string, start: number, o: Partial<Edit> = {}): Edit =>
@@ -33,6 +35,40 @@ describe('review list', () => {
   it('never groups suggestions, unsure cuts or fewer than 3', () => {
     const few = [ed('x', 'Long pause (1 s)', 1), ed('y', 'Long pause (2 s)', 3), ed('z', 'Long pause (3 s)', 5, { applied: false })]
     expect(rows(few, false).every((x) => 'edit' in x)).toBe(true)
+  })
+})
+
+// the user's video (#82, #83): suggestions with their confidences and links
+const sug = (id: string, start: number, end: number, confidence: number, o: Partial<ApiOp> = {}, kind: Edit['kind'] = 'Cut'): Edit =>
+  ed(id, id, start, { kind, applied: false, confidence, end, op: { kind: kind === 'Cut' ? 'cut' : 'emphasis', params: {}, ...o } as ApiOp })
+const video = [
+  ed('op2', 'Silent intro', 0, { end: 3.92, op: { kind: 'cut', params: {} } as ApiOp }),
+  sug('op4', 4.04, 4.6, 0.4),
+  sug('op5', 11.46, 13, 0.6),
+  sug('op14', 11.5, 12.92, 0.7, { conflicts_with: 'op5' }, 'Animation'),
+  sug('op6', 13.5, 25.17, 0.5),
+  sug('op7', 16.46, 16.76, 0.6, { inside: 'op6' }),
+  ed('op8', 'Long pause', 19.28, { end: 21.36, op: { kind: 'cut', params: {} } as ApiOp }),
+  sug('op9', 53.22, 54.04, 0.35),
+  sug('op10', 60, 70, 0.9),
+]
+
+describe('suggestions', () => {
+  it('smaller options sit under their parent card, under 50 % sure go to a closed More ideas group', () => {
+    const r = rows(video, false)
+    expect(r.map((x) => ('key' in x ? `${x.key}:${x.edits.map((e) => e.id).join(',')}` : x.edit.id + (x.sub ? `>${x.sub.map((e) => e.id).join(',')}` : ''))))
+      .toEqual(['op2', 'op5', 'op14', 'op6>op7', 'op8', 'op10', 'More ideas:op4,op9'])
+    expect((r[r.length - 1] as Group).ideas).toBe(true)
+  })
+
+  it('accept: undecided suggestions, only >= 70 % by default, seconds the draft loses', () => {
+    expect(suggestions(video, {}, false).map((e) => e.id)).toEqual(['op14', 'op10'])
+    expect(suggestions(video, { op10: 'undo' }, false).map((e) => e.id)).toEqual(['op14'])
+    expect(suggestions(video, {}, true).map((e) => e.id)).toEqual(['op4', 'op5', 'op14', 'op6', 'op7', 'op9', 'op10'])
+    // op7 sits in op6 and op8 is already cut: 11.67 - 2.08 s, not the sum
+    expect(removes(suggestions(video, {}, true), video, {})).toBeCloseTo(0.56 + 1.54 + 11.67 - 2.08 + 0.82 + 10, 2)
+    expect(removes([video[4]], video, { op8: 'undo' })).toBeCloseTo(11.67, 2)
+    expect(removes([video[3]], video, {})).toBe(0) // an animation removes nothing
   })
 })
 

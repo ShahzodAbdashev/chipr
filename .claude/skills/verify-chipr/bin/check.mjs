@@ -691,6 +691,41 @@ async function regression() {
     if (await page.getByRole('button', { name: /^Change/ }).count()) throw new Error('a Change button is still shown')
     return 'Send disabled, no Change buttons'
   })
+  await check(K, 'no suggestion inside an applied cut; nested ones linked; animations on a suggested cut say so', 82, async () => {
+    const ops = (await readyProject()).ops.filter((o) => !o.edited) // a user change may nest ranges on purpose
+    const inside = (o, c) => { // as planner.tidy: at most min(0.25 s, 10 %) of o outside c
+      const n = o.end - o.start
+      return c !== o && n - Math.max(0, Math.min(o.end, c.end) - Math.max(o.start, c.start)) <= Math.min(0.25, 0.1 * n) + 1e-6 && c.end - c.start > n
+    }
+    const auto = ops.filter((o) => o.kind === 'cut' && o.mode === 'auto')
+    const sug = ops.filter((o) => o.mode === 'proposed')
+    const cuts = sug.filter((o) => o.kind === 'cut')
+    const bad = [
+      ...sug.filter((o) => auto.some((c) => inside(o, c))).map((o) => `${o.op_id} inside an applied cut`),
+      ...auto.filter((o) => auto.some((c) => c.start <= o.start && o.end <= c.end && c.end - c.start > o.end - o.start)).map((o) => `applied ${o.op_id} inside another`),
+      ...cuts.filter((o) => !o.inside && cuts.some((c) => inside(o, c))).map((o) => `${o.op_id} nested but not linked`),
+      ...ops.filter((o) => o.conflicts_with && !o.why.includes('dropped if you keep the cut at')).map((o) => `${o.op_id} conflicts but does not say so`),
+    ]
+    if (bad.length) throw new Error(bad.slice(0, 6).join('; '))
+    return `${sug.length} suggestions, ${cuts.filter((o) => o.inside).length} linked, ${ops.filter((o) => o.conflicts_with).length} animations on a suggested cut`
+  })
+  await check(K, '"Accept suggestions…" keeps only >= 70 % sure suggestions by default, says count and seconds', 83, async () => {
+    const open = (await readyProject()).ops.filter((o) => o.mode === 'proposed' && !o.decision)
+    if (!open.length) throw blocked('no undecided suggestion (needs AI)')
+    const page = await draftPage()
+    if (await page.getByRole('button', { name: 'Keep all', exact: true }).count()) throw new Error('"Keep all" is still shown')
+    await page.getByRole('button', { name: 'Accept suggestions…' }).click()
+    const box = page.getByRole('group', { name: 'Accept suggestions' })
+    const sure = open.filter((o) => o.confidence >= 0.7).length
+    await expect(box).toContainText(new RegExp(`Keep ${sure} suggestions? · the draft loses [\\d.]+ s`))
+    const text = (await box.innerText()).split('\n')[0]
+    if (open.length > sure) {
+      await box.getByRole('checkbox').check()
+      await expect(box).toContainText(new RegExp(`Keep ${open.length} suggestions?`))
+    }
+    await box.getByRole('button', { name: 'Cancel' }).click() // nothing saved: the other checks keep their state
+    return `"${text}"; ${open.length - sure} under 70 % only with the checkbox`
+  })
   await check(K, '"Make Reels version" opens Export with Reels / Shorts picked', 13, async () => {
     const page = await draftPage()
     await page.getByRole('link', { name: 'Make Reels version' }).click()

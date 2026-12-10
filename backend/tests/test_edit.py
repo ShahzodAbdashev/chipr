@@ -214,6 +214,46 @@ def test_animation_never_starts_or_ends_on_a_cut_word():
     assert [(o.kind, o.signals["words"]) for o in planner.enhance_ops(ans, WORDS, [cut], 12.0)] == [("number", [8, 9])]
 
 
+def test_tidy_drops_redundant_links_nested_and_flags_conflicting_animations():
+    # the user's video (#82), the ops as the pipeline planned them
+    def cut(a, b, mode, c, why):
+        return Op("cut", a, b, why, c, mode)
+    words = [{"w": "w", "start": t / 2, "end": t / 2 + 0.4} for t in range(200)]
+    ops = [Op("voice", 0, 98.37, "voice", 0.9, "auto", "sound"),
+           cut(0.0, 3.92, "auto", 0.89, "Silent intro"),
+           cut(2.0, 4.0, "proposed", 0.70, "Moving around, no speech"),
+           cut(4.04, 4.60, "proposed", 0.40, "Opening exclamation 'Ayyo'"),
+           cut(11.46, 13.0, "proposed", 0.60, "said again later"),
+           cut(13.5, 25.17, "proposed", 0.50, "early hesitant list of topics"),
+           cut(16.46, 16.76, "proposed", 0.60, "Possible filler word 'Mana'"),
+           cut(19.28, 21.36, "auto", 0.89, "Long pause"),
+           cut(53.22, 54.04, "proposed", 0.35, "rephrase"),
+           cut(85.56, 96.96, "auto", 0.85, "talks to someone off camera"),
+           cut(93.28, 95.66, "auto", 0.89, "Long pause"),
+           cut(97.08, 98.37, "auto", 0.89, "Silent ending"),
+           cut(96.8, 97.1, "proposed", 0.6, "Sound: (cough)"),  # half outside the cuts around it
+           Op("emphasis", 11.5, 12.92, "key hook", 0.7, "proposed", "animation", {"zoom": 1.2}),
+           Op("title", 88.0, 90.0, "on cut words", 0.8, "proposed", "animation", {"text": "x"}),
+           Op("captions", 0, 98.37, "captions", 0.9, "auto", "captions")]
+    out = planner.tidy(ops, words)
+    got = {o.why: o for o in out}
+    assert "Moving around, no speech" not in got  # inside the auto silent intro (but for 0.08 s)
+    assert [o.start for o in out if o.why == "Long pause"] == [19.28]  # 93.28 is inside the auto 85.56 cut
+    assert "on cut words" not in got  # an animation on words an auto cut removes
+    assert "Sound: (cough)" in got  # 0.14 of its 0.3 s are in no cut: over 10 %
+    assert len(out) == len(ops) - 3
+    ids = {o.why: f"op{i}" for i, o in enumerate(out, 1)}  # the ids the pipeline saves them under
+    assert got["Possible filler word 'Mana'"].signals["inside"] == ids["early hesitant list of topics"]
+    assert "inside" not in got["Opening exclamation 'Ayyo'"].signals
+    assert "inside" not in got["Long pause"].signals  # auto ops are never linked
+    hook = next(o for o in out if o.kind == "emphasis")
+    assert hook.signals["conflicts_with"] == ids["said again later"]
+    assert hook.why == "key hook · dropped if you keep the cut at 00:11"
+    for o in ops:  # the draft is the same with or without the dropped ops
+        o.decision = None
+    assert timeline.build(out, 98.37).segs == timeline.build(ops, 98.37).segs
+
+
 def test_first_two_seconds_count_in_the_draft():
     # word 3 starts at 3.0 s raw, but a 2 s intro cut puts it at 1.0 s in the draft: only a title may go there
     intro = Op("cut", 0.0, 2.0, "Silent intro", 0.95, "auto")

@@ -303,7 +303,7 @@ async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], s
 
             # confidences and modes from past keep/undo decisions (#39)
             calib = await calibration.load(s, settings.calibration_since) if settings.calibration_enabled else {}
-            ops = [calibration.adjust(op, calib) for op in ops]
+            ops = planner.tidy([calibration.adjust(op, calib) for op in ops], words)  # #82: no duplicate, no clash
             for i, op in enumerate(ops, 1):
                 s.add(EditOp(project_id=project_id, op_id=f"op{i}", agent=op.agent, kind=op.kind,
                              start=round(op.start, 3), end=round(op.end, 3), params=op.params, why=op.why,

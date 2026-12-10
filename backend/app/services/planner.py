@@ -239,6 +239,47 @@ def enhance_ops(answer: dict, words: list[dict], ops: list[Op], duration: float)
     return sorted(out, key=lambda o: o.start)
 
 
+# a proposal sticking out of a cut by at most this (and 10 % of its length) is still covered: 0.08 s on #82's video
+SLACK = 0.25
+
+
+def tidy(ops: list[Op], words: list[dict]) -> list[Op]:
+    """The final plan, run last before saving (#82). Drops what can never change the draft: a proposal an auto cut
+    covers, an auto cut inside another, an animation on words an auto cut removes. Links the rest: a cut proposal
+    inside a larger proposed cut gets signals.inside, an animation on words a proposed cut removes gets
+    signals.conflicts_with (fit_animations drops it if that cut is kept, #57). Ids are the ones the pipeline saves:
+    op1, op2... in the returned order."""
+    pos = {id(o): i for i, o in enumerate(ops)}  # by identity: Op is a dataclass, == compares values
+
+    def anim(o: Op) -> bool:
+        return o.kind in overlays.TEMPLATES
+
+    def covers(c: Op, o: Op, slack: bool) -> bool:  # equal ranges: the first one is the outer one
+        n = o.end - o.start
+        out = n - max(0.0, min(o.end, c.end) - max(o.start, c.start))  # seconds of o outside c
+        return c is not o and out <= (min(SLACK, 0.1 * n) if slack else 0) + 1e-6 and (
+            c.end - c.start > n or pos[id(c)] < pos[id(o)])
+
+    def cut_on_words(o: Op, cuts: list[Op]) -> Op | None:
+        mids = [m for w in words if o.start <= (m := (w["start"] + w["end"]) / 2) < o.end]
+        return next((c for c in cuts if any(c.start <= m < c.end for m in mids)), None)
+
+    auto = [o for o in ops if o.kind == "cut" and o.mode == "auto"]
+    out = [o for o in ops if not (
+        cut_on_words(o, auto) if anim(o) else
+        any(covers(c, o, False) for c in auto) if o.mode == "auto" and o.kind == "cut" else
+        o.mode != "auto" and any(covers(c, o, True) for c in auto))]
+    proposed = [o for o in out if o.kind == "cut" and o.mode != "auto"]
+    ids = {id(o): f"op{i}" for i, o in enumerate(out, 1)}
+    for o in out:
+        if anim(o) and (c := cut_on_words(o, proposed)):
+            o.signals["conflicts_with"] = ids[id(c)]
+            o.why += f" · dropped if you keep the cut at {_mmss(c.start)}"
+        elif o.kind == "cut" and o.mode != "auto" and (outer := [c for c in proposed if covers(c, o, True)]):
+            o.signals["inside"] = ids[id(min(outer, key=lambda c: c.end - c.start))]
+    return out
+
+
 def fit_animations(ops: Sequence[Any], duration: float, fps: float = 0.0) -> tuple[list[Any], list[dict]]:
     """Re-check the active animations on the draft the current decisions make, at every render (#57): kept cuts
     shorten the draft after enhance_ops checked it. A card shorter than its template's min_s in draft time gets a

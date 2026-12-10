@@ -5,7 +5,7 @@ import { expect, test, type Page, type Route } from '@playwright/test'
 // keeps the AI original and sets decision keep; PATCH words changes caption words; GET timeline returns them.
 type Op = Record<string, unknown> & { op_id: string; start: number; end: number; params: Record<string, unknown> }
 
-function mock(page: Page) {
+function mock(page: Page, extra: Partial<Op>[] = []) {
   const op = (o: Partial<Op> & { op_id: string; kind: string }) => ({ agent: 'cut', start: 0, end: 40, why: '', params: {}, confidence: 0.95,
     mode: 'auto', decision: null, edited: false, original: null, ...o })
   const ops: Op[] = [
@@ -15,6 +15,7 @@ function mock(page: Page) {
     op({ op_id: 'c3', kind: 'cut', start: 30, end: 31, why: 'Restart, kept the last take' }),
     op({ op_id: 'v1', kind: 'voice', agent: 'sound', why: 'cleaned' }),
     op({ op_id: 'k1', kind: 'captions', agent: 'captions', why: 'captions' }),
+    ...extra.map((o) => op({ kind: 'cut', mode: 'proposed', ...o } as Op & { kind: string })),
   ]
   const words = ['Salom', 'bugn', 'REST', 'API', 'haqida']
   const calls: { url: string; body: unknown }[] = []
@@ -142,4 +143,43 @@ test('edit a cut range, an animation text and caption words; reset to AI; #52 mi
   await expect(props).not.toContainText('haqida')
   await expect(page.getByRole('region', { name: 'Timeline' }).getByText('Your changes are not in the video yet')).toBeVisible()
   await page.screenshot({ path: 'e2e/.shots/editor-caption.png' })
+})
+
+test('#83 bulk actions: keep applied edits, accept only sure suggestions; #82 smaller option, more ideas', async ({ page }) => {
+  const m = mock(page, [
+    { op_id: 's1', start: 12, end: 14, confidence: 0.9, why: 'Said twice' },
+    { op_id: 's2', start: 15, end: 16, confidence: 0.4, why: "Opening exclamation 'Ayyo'" },
+    { op_id: 's3', start: 22, end: 29, confidence: 0.6, why: 'Hesitant list of topics' },
+    { op_id: 's4', start: 25, end: 26, confidence: 0.6, why: "Possible filler word 'Mana'", inside: 's3' },
+  ])
+  await page.goto('/draft?p=p1')
+  await expect(page.getByRole('heading', { name: 'AI made 10 edits' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Keep all', exact: true })).toHaveCount(0)
+  await expect(page.locator('article', { hasText: 'Said twice' })).toContainText('removes 2.0 s')
+  await expect(page.locator('.dr-sub article', { hasText: 'Mana' })).toContainText('Smaller option') // under its parent
+  const ideas = page.getByRole('button', { name: /More ideas · 1 suggestions/ })
+  await expect(ideas).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByText('Ayyo')).toHaveCount(0)
+
+  // accept: only >= 70 % by default (the 80 % title and the 90 % cut), with the count and the seconds
+  await page.getByRole('button', { name: 'Accept suggestions…' }).click()
+  const confirm = page.getByRole('group', { name: 'Accept suggestions' })
+  await expect(confirm).toContainText('Keep 2 suggestions · the draft loses 2.0 s')
+  await confirm.getByRole('checkbox', { name: 'Include 3 less sure (under 70%)' }).check()
+  await expect(confirm).toContainText('Keep 5 suggestions · the draft loses 10.0 s') // 2 + 1 + 7: s4 inside s3 counts once
+  await page.screenshot({ path: 'e2e/.shots/draft-accept.png' })
+  await confirm.getByRole('checkbox').uncheck()
+  await confirm.getByRole('button', { name: 'Keep 2' }).click()
+  await expect(confirm).toHaveCount(0)
+  await expect.poll(() => m.calls.map((c) => c.url).sort()).toEqual(['/ops/a1', '/ops/s1'])
+  expect(m.ops.filter((o) => o.decision === 'keep').map((o) => o.op_id).sort()).toEqual(['a1', 's1'])
+
+  // keep applied: the AI's applied ones, never a suggestion
+  m.calls.length = 0
+  await page.getByRole('button', { name: 'Keep applied edits' }).click()
+  await expect.poll(() => m.calls.map((c) => c.url).sort()).toEqual(['/ops/c1', '/ops/c2', '/ops/c3', '/ops/k1', '/ops/v1'])
+  await expect(page.getByRole('button', { name: 'Keep applied edits' })).toBeDisabled()
+  expect(m.ops.filter((o) => o.decision == null).map((o) => o.op_id).sort()).toEqual(['s2', 's3', 's4'])
+  await ideas.click()
+  await expect(page.locator('article', { hasText: 'Ayyo' })).toContainText('To review')
 })

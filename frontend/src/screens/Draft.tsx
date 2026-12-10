@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { Logo, Icon } from '../ui'
 import { editWords, getTimeline, mmss, projectPatch, span, startRender, waitRender, type OpChange, type Report } from '../api'
 import { useStore, type Edit, type Decision, type Project } from '../store'
-import { rows, seekTo, type Group } from '../review'
+import { removes, rows, seekTo, suggestions, SURE, type Group } from '../review'
 import type { ApiTimeline } from '../timeline'
 import { CaptionLine, OpEdit, editable } from './EditForms'
 import { isEdited } from '../edits'
@@ -37,6 +37,8 @@ function EditCard({ edit, decision, cur, onDecide, onChange, onFocus, jump, edit
         <span className={`tag dr-tag dr-tag--${edit.kind}`}>{edit.kind}</span>
         {jump ? <button className="mono dr-card__at" aria-label={`Play from ${edit.at}`} onClick={jump}>{edit.at}</button>
           : <span className="mono dr-card__at">{edit.at}</span>}
+        {edit.op?.kind === 'cut' && <span className="mono dr-card__secs">removes {(edit.op.end - edit.op.start).toFixed(1)} s</span>}
+        {edit.op?.inside && <span className="tag">Smaller option</span>}
         {edit.op && isEdited(edit.op) && <span className="tag ef-badge">Edited</span>}
         <span className="dr-card__state">{decision === 'keep' ? 'Kept' : decision === 'undo' ? 'Undone' : edit.applied ? 'Applied' : 'To review'}</span>
       </div>
@@ -58,23 +60,23 @@ function GroupRow({ g, dec, open, cur, onToggle, onDecide, onFocus, jump, childr
 }) {
   const n = g.edits.length
   const all = (d: Decision) => g.edits.every((e) => dec[e.id] === d)
-  const state = all('keep') ? 'keep' : all('undo') ? 'undo' : all(undefined) ? 'applied' : 'mixed'
+  const state = all('keep') ? 'keep' : all('undo') ? 'undo' : all(undefined) ? (g.ideas ? 'review' : 'applied') : 'mixed'
   const list = `dr-group-${g.key.replace(/\W+/g, '-')}`
   return (
-    <section role="group" aria-label={`${g.key}: ${n} cuts`} tabIndex={-1} data-nav={'g:' + g.key}
+    <section role="group" aria-label={`${g.key}: ${n} ${g.ideas ? 'suggestions' : 'cuts'}`} tabIndex={-1} data-nav={'g:' + g.key}
       className={`dr-card dr-group dr-card--${state}${cur ? ' is-cur' : ''}${jump ? ' is-seekable' : ''}`} onFocus={onFocus} onClick={onCard(jump)}>
       <div className="dr-card__head">
-        <span className="tag dr-tag dr-tag--Cut">Cut</span>
+        {g.ideas ? <span className="tag dr-tag">Ideas</span> : <span className="tag dr-tag dr-tag--Cut">Cut</span>}
         <span className="mono dr-card__at">{n} places</span>
-        <span className="dr-card__state">{{ keep: 'Kept', undo: 'Undone', applied: 'Applied', mixed: 'Some changed' }[state]}</span>
+        <span className="dr-card__state">{{ keep: 'Kept', undo: 'Undone', applied: 'Applied', review: 'Under 50% sure', mixed: 'Some changed' }[state]}</span>
       </div>
       <button className="dr-group__toggle" aria-expanded={open} aria-controls={list} onClick={onToggle}>
-        <span aria-hidden="true" className="dr-group__chev">{open ? '▾' : '▸'}</span>{g.key} · {n} cuts · {Math.round(g.seconds)} s
+        <span aria-hidden="true" className="dr-group__chev">{open ? '▾' : '▸'}</span>{g.key} · {n} {g.ideas ? 'suggestions' : 'cuts'} · {Math.round(g.seconds)} s
       </button>
-      <div className="dr-card__actions">
+      {!g.ideas && <div className="dr-card__actions">
         <button aria-pressed={state === 'keep'} aria-label={`Keep all ${n}: ${g.key}`} className={'btn btn--ghost btn--sm dr-keep' + (state === 'keep' ? ' is-on' : '')} onClick={() => onDecide('keep')}><Icon.Check width={14} height={14} strokeWidth={2.4} />Keep all</button>
         <button aria-pressed={state === 'undo'} aria-label={`Undo all ${n}: ${g.key}`} className={'btn btn--ghost btn--sm dr-undo' + (state === 'undo' ? ' is-on' : '')} onClick={() => onDecide('undo')}><Icon.X width={14} height={14} strokeWidth={2.4} />Undo all</button>
-      </div>
+      </div>}
       {open && <div id={list} className="dr-group__list">{children}</div>}
     </section>
   )
@@ -229,11 +231,18 @@ export default function Draft() {
     setDirty(true)
     setSaid(`Saved · ${n} caption ${n === 1 ? 'word' : 'words'} fixed`)
   })
-  const keepAll = () => saveAll(EDITS.map((e) => e.id), 'keep')
+  // #83: bulk actions never take a suggestion the user did not see the count and seconds of
+  const applied = EDITS.filter((e) => e.applied && !dec[e.id])
+  const keepApplied = () => saveAll(applied.map((e) => e.id), 'keep', `${applied.length} applied edits`)
+  const [accepting, setAccepting] = useState(false)
+  const [acceptAll, setAcceptAll] = useState(false)
+  const picked = suggestions(EDITS, dec, acceptAll)
+  const weak = suggestions(EDITS, dec, true).length - suggestions(EDITS, dec, false).length
+  const accept = () => { saveAll(picked.map((e) => e.id), 'keep', `${picked.length} suggestions`); setAccepting(false) }
 
   // review list: rows, and the flat order J/K walk through (open groups: the group, then its cards)
   const list = rows(EDITS, reviewFirst)
-  const nav = list.flatMap((r) => ('key' in r ? ['g:' + r.key, ...(open.has(r.key) ? r.edits.map((e) => e.id) : [])] : [r.edit.id]))
+  const nav = list.flatMap((r) => ('key' in r ? ['g:' + r.key, ...(open.has(r.key) ? r.edits.map((e) => e.id) : [])] : [r.edit.id, ...(r.sub ?? []).map((e) => e.id)]))
   const jumpTo = (e: Edit) => {
     const t = seekTo(e, tl, after)
     return t == null || !project.previewUrl ? undefined : () => { if (vid.current) vid.current.currentTime = t }
@@ -260,7 +269,7 @@ export default function Draft() {
       }
       const v = key === 'y' ? 'keep' : 'undo'
       const g = cur.startsWith('g:') ? list.find((r): r is Group => 'key' in r && 'g:' + r.key === cur) : undefined
-      if (g) decideGroup(g, v)
+      if (g) { if (!g.ideas) decideGroup(g, v) } // ideas: one by one only (#83)
       else if (EDITS.some((e) => e.id === cur)) decide(cur, v)
     }
     window.addEventListener('keydown', onKey)
@@ -358,8 +367,19 @@ export default function Draft() {
           <div className="dr-aside__head">
             <div className="dr-aside__row">
               <h1 className="dr-aside__h1">AI made {EDITS.length} edits</h1>
-              <button className="btn btn--sm dr-keepall" onClick={keepAll}>Keep all</button>
             </div>
+            <div className="dr-aside__row dr-bulk">
+              <button className="btn btn--sm dr-keepall" disabled={!applied.length} onClick={keepApplied}>Keep applied edits</button>
+              <button className="btn btn--sm dr-keepall" aria-expanded={accepting} aria-controls="dr-accept" onClick={() => setAccepting((a) => !a)}>Accept suggestions…</button>
+            </div>
+            {accepting && <div id="dr-accept" role="group" aria-label="Accept suggestions" className="dr-confirm">
+              <span>Keep {picked.length} {picked.length === 1 ? 'suggestion' : 'suggestions'} · the draft loses {removes(picked, EDITS, dec).toFixed(1)} s</span>
+              {!!weak && <label className="dr-check"><input type="checkbox" checked={acceptAll} onChange={(e) => setAcceptAll(e.target.checked)} />Include {weak} less sure (under {SURE * 100}%)</label>}
+              <div className="dr-aside__row">
+                <button className="btn btn--sm btn--primary" disabled={!picked.length} onClick={accept}>Keep {picked.length}</button>
+                <button className="btn btn--sm btn--ghost" onClick={() => setAccepting(false)}>Cancel</button>
+              </div>
+            </div>}
             <span className="dr-hint">{kept} kept · {undone} undone · {left} to review</span>
             {saveError && <span className="dr-hint error" role="alert">{saveError}</span>}
             <span className="dr-sr" role="status">{said}</span>
@@ -396,7 +416,7 @@ export default function Draft() {
               const card = (e: Edit) => <EditCard key={e.id} edit={e} decision={dec[e.id]} cur={cur === e.id} onDecide={(v) => decide(e.id, v)}
                 onChange={live ? undefined : () => ask(e.title)} onFocus={() => setCur(e.id)} jump={jumpTo(e)}
                 editor={live && editable(e.op) ? <OpEdit op={e.op} label={e.title} change={(c) => change(e.id, c)} onPlay={seek} /> : undefined} />
-              if (!('key' in r)) return card(r.edit)
+              if (!('key' in r)) return r.sub ? <div key={r.edit.id} className="dr-family">{card(r.edit)}<div className="dr-sub">{r.sub.map(card)}</div></div> : card(r.edit)
               const k = 'g:' + r.key
               return <GroupRow key={k} g={r} dec={dec} open={open.has(r.key)} cur={cur === k} onToggle={() => toggleGroup(r.key)}
                 onDecide={(v) => decideGroup(r, v)} onFocus={() => setCur(k)} jump={jumpTo(r.edits[0])}>{r.edits.map(card)}</GroupRow>
