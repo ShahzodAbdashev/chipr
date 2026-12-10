@@ -1,0 +1,37 @@
+---
+name: board-loop
+description: Run one iteration of the chipr agent loop over the GitHub task board (scripts/board.sh): pick the next task, build it with ui-builder, verify it in a real browser with ui-verifier, open a PR, move the card. Idempotent; safe to re-run after a usage-limit reset or crash. Use for /board-loop, "continue the board", or from /loop and cron.
+---
+
+# Board loop
+
+State lives only on GitHub (issue labels, PRs) and in git worktrees, so any iteration can resume where the last one
+died. Run from the main checkout `/home/shahzod/mywork/chipr`. Autonomy: branch + PR; **a human merges**. Never push to
+main, never merge, never delete issues.
+
+## One iteration
+
+1. **Look**: `scripts/board.sh list`; `gh pr list --state all --search "is:pr author:@me" --limit 30`.
+2. **Close finished**: an issue in `verify` whose PR merged → `scripts/board.sh done <n>`; remove its worktree
+   (`git worktree remove ../chipr-wt/<n>`).
+3. **Resume** before starting new work (oldest first):
+   - `doing` with a PR open → spawn `ui-verifier` on it (step 5).
+   - `doing` without a PR → spawn `ui-builder` again for that issue; it reuses `../chipr-wt/<n>` if present.
+4. **Pick**: if nothing is in `doing`, `n=$(scripts/board.sh next)`. A task whose **Depends on** issues are not yet
+   merged may still start: the builder branches from the dependency's PR branch and says "stacked on #m" in the PR.
+   `scripts/board.sh move <n> doing "ui-builder started"`, then spawn **ui-builder** with: issue `<n>`,
+   `E2E_WEB_PORT=5181 E2E_API_PORT=8011 CHIPR_TEST_DB=chipr_e2e_loop`. On `BLOCKED:` → `move <n> blocked "<reason>"`
+   and pick the next task.
+5. **Verify**: spawn **ui-verifier** with the PR, worktree and `VERIFY_SLOT=3`.
+   - `VERDICT: PASS` → `scripts/board.sh move <n> verify "UI verified, PR #<pr> ready for review"`.
+   - `VERDICT: FAIL` → spawn ui-builder again with the failures (same worktree, same branch). At most 3 build/verify
+     rounds per task, then `move <n> blocked "verification keeps failing: <summary>"`.
+6. **Report** one line: what moved, PR links, what is next.
+
+Run agents one at a time (one e2e port set, one verify slot), so iterations never fight over ports or databases.
+
+## Stopping
+
+All done = no issue labeled `redesign` left in `todo` or `doing`. Then: `scripts/board.sh list`, write a summary
+(PRs waiting for merge, blocked tasks with reasons), send it as a push notification if available, stop `/loop`
+(ScheduleWakeup stop) and delete the resume cron job (CronList → CronDelete the one whose prompt is `/board-loop`).
