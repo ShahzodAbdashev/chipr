@@ -5,17 +5,28 @@ import { uploadVideo } from '../api'
 import { Logo, Icon } from '../ui'
 import './Upload.css'
 
+const PRESETS = ['Lesson', 'Talk', 'Screen recording', 'Short clip', 'Podcast']
+
+// small CSS-only pictures of the real screens (no images), hidden from screen readers
 const STEPS = [
-  { n: '01', title: 'Upload raw video', text: 'Any length, straight from the camera or screen recorder.' },
-  { n: '02', title: 'Watch the AI work', text: 'Every step it takes shows up live, with the reason.' },
-  { n: '03', title: 'Review the draft', text: 'Keep or undo each edit · every one says why.' },
-  { n: '04', title: 'Export in one click', text: 'AI suggests YouTube or Reels format from your content.' },
+  { n: '01', title: 'Drop it', text: 'One raw file, any length, straight from the camera or screen recorder.', mock: (
+    <div className="up-mock up-mock--drop"><span className="up-mock-file" /><span className="up-mock-bar"><i /></span></div>
+  ) },
+  { n: '02', title: 'Direct it', text: 'Every edit says why. Keep it, undo it, or say what you want instead.', mock: (
+    <div className="up-mock up-mock--list">{[0, 1, 2].map((i) => <span key={i} className="up-mock-row"><i /><b /><em /></span>)}</div>
+  ) },
+  { n: '03', title: 'Ship it', text: 'AI picks YouTube or Reels format from your content. One click to export.', mock: (
+    <div className="up-mock up-mock--ship"><span className="up-mock-wide" /><span className="up-mock-tall" /></div>
+  ) },
 ]
 
-const PERKS = [
-  'No settings to pick · AI chooses size and format',
-  'Sound is cleaned and leveled for you',
-  'Your original file is never changed',
+// tilted CSS-only sketches of chipr's own screens around the composer (desktop only)
+const FLOATS = [
+  <div key="cap" className="up-float up-float--cap"><span className="up-f-frame" /><span className="up-f-caption">bugun biz <b>REST</b> API</span></div>,
+  <div key="cut" className="up-float up-float--cut"><span className="up-f-track"><i /><i /><s /><i /></span><span className="up-f-label">Pause · 1.2 s cut</span></div>,
+  <div key="tall" className="up-float up-float--tall"><span className="up-f-face" /><span className="up-f-line" /><span className="up-f-line up-f-line--short" /></div>,
+  <div key="wave" className="up-float up-float--wave"><span className="up-f-wave" /><span className="up-f-label">Voice cleaned</span></div>,
+  <div key="rev" className="up-float up-float--rev"><span className="up-f-label">Filler “eee”</span><span className="up-f-pills"><em>Keep</em><em>Undo</em></span></div>,
 ]
 
 export default function Upload() {
@@ -23,6 +34,8 @@ export default function Upload() {
   const { resetProject } = useStore()
   const fileRef = useRef<HTMLInputElement>(null)
   const [drag, setDrag] = useState(false)
+  const [goal, setGoal] = useState('')
+  const [preset, setPreset] = useState<string>()
 
   const [pct, setPct] = useState<number | null>(null)
   // a reload or link to an unknown project lands here with a notice
@@ -34,7 +47,7 @@ export default function Upload() {
     setPct(0)
     try {
       const p = await uploadVideo(file, setPct)
-      resetProject(uploadedProject(file.name, p.id))
+      resetProject(uploadedProject(file.name, p.id, { goal: goal.trim() || undefined, preset }))
       navigate('/analyzing')
     } catch (e) {
       setError((e as Error).message)
@@ -54,28 +67,28 @@ export default function Upload() {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileRef.current?.click() }
   }
 
+  const choose = () => fileRef.current?.click()
+
   return (
     <div className="up-page">
-      <div className="up-glow" aria-hidden="true" />
-
       <header className="up-header">
         <div className="up-brand"><Logo /><span>AI Studio</span></div>
+        {/* demo mode: a sample lesson on mock data, nothing is uploaded (#61) */}
+        <button className="btn up-demo" disabled={pct !== null}
+          onClick={() => { resetProject(defaultProject); navigate('/analyzing') }}>Try the demo</button>
       </header>
 
       <main className="up-main">
-        <div className="up-hero">
+        <section className="up-hero">
+          <div className="up-glow" aria-hidden="true" />
+          <div className="up-floats" aria-hidden="true">{FLOATS}</div>
+
           <span className="eyebrow">New project · step 1 of 4</span>
           <h1 className="up-h1">Drop your raw video. AI does the rest.</h1>
           <p className="up-lead">One file is all you need · you get back a finished draft to review</p>
-        </div>
 
-        <div className="up-stack">
           <div
-            className={'up-drop' + (drag ? ' up-drop--over' : '')}
-            role="button"
-            tabIndex={0}
-            aria-label="Drag a video here or press Enter to choose a file"
-            onKeyDown={onKey}
+            className={'up-composer' + (drag ? ' up-composer--over' : '')}
             onDragOver={(e) => { e.preventDefault(); setDrag(true) }}
             onDragLeave={() => setDrag(false)}
             onDrop={onDrop}
@@ -87,33 +100,50 @@ export default function Upload() {
               hidden
               onChange={(e) => { const f = e.target.files?.[0]; if (f) void send(f) }}
             />
-            <div className="up-drop-icon"><Icon.Upload width={30} height={30} /></div>
-            <div className="up-drop-title">Drag a video here</div>
-            <div className="up-drop-sub">MP4 · MOV · WEBM · up to 2 GB</div>
-            {pct !== null && <div className="up-drop-sub" aria-live="polite">Uploading… {pct}%</div>}
-            {error && <div className="up-drop-sub up-error" role="alert">{error}</div>}
-            <div className="up-drop-actions">
-              <button className="btn btn--primary btn--lg btn--glow" onClick={() => fileRef.current?.click()}>Choose file</button>
-              {/* demo mode: a sample lesson on mock data, nothing is uploaded (#61) */}
-              <button className="btn btn--ghost btn--lg" disabled={pct !== null}
-                onClick={() => { resetProject(defaultProject); navigate('/analyzing') }}>Try the demo</button>
+            <input className="up-goal" aria-label="Goal (optional)" value={goal} onChange={(e) => setGoal(e.target.value)}
+              maxLength={140} placeholder="What is it for? e.g. a 60 s Reel (optional)" disabled={pct !== null} />
+            <div className="up-drop" role="button" tabIndex={0} aria-label="Drag a video here or press Enter to choose a file"
+              onKeyDown={onKey} onClick={choose}>
+              <Icon.Upload width={18} height={18} />
+              <span className="up-drop-title">Drag a video here</span>
+              <span className="up-drop-sub">MP4 · MOV · WEBM · up to 2 GB</span>
+            </div>
+            {pct !== null && <div className="up-status" aria-live="polite">Uploading… {pct}%</div>}
+            {error && <div className="up-status up-error" role="alert">{error}</div>}
+            <div className="up-bar">
+              <button className="up-plus" aria-label="Choose file" title="Choose file" disabled={pct !== null} onClick={choose}>
+                <span aria-hidden="true">+</span>
+              </button>
+              <span className="up-mode">{preset ?? 'Any video'}</span>
+              <button className="up-send" aria-label="Upload video" title="Upload video" disabled={pct !== null} onClick={choose}>
+                <Icon.Send width={16} height={16} />
+              </button>
             </div>
           </div>
 
-          <div className="up-perks">
-            {PERKS.map((p) => <span key={p}><Icon.Check />{p}</span>)}
+          <div className="up-chips" role="group" aria-label="What kind of video">
+            {PRESETS.map((p) => (
+              <button key={p} type="button" className="up-chip" aria-pressed={preset === p} disabled={pct !== null}
+                onClick={() => setPreset(preset === p ? undefined : p)}>{p}</button>
+            ))}
           </div>
-        </div>
+          <p className="up-note">Goal and type are kept with your project · not used by the AI yet</p>
+          <div className="up-ruler" aria-hidden="true" />
+        </section>
 
-        <ol className="up-steps">
-          {STEPS.map((s) => (
-            <li key={s.n} className="card up-step">
-              <span className="mono up-step-n">{s.n}</span>
-              <span className="up-step-title">{s.title}</span>
-              <span className="up-step-text">{s.text}</span>
-            </li>
-          ))}
-        </ol>
+        <section className="up-how" aria-labelledby="up-how-title">
+          <h2 id="up-how-title" className="up-how-title">Drop it · Direct it · Ship it</h2>
+          <ol className="up-steps">
+            {STEPS.map((s) => (
+              <li key={s.n} className="card up-step">
+                <div aria-hidden="true">{s.mock}</div>
+                <span className="mono up-step-n">{s.n}</span>
+                <span className="up-step-title">{s.title}</span>
+                <span className="up-step-text">{s.text}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
       </main>
     </div>
   )
