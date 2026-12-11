@@ -75,6 +75,10 @@ async def test_injected_goal_is_quoted_and_cannot_push_cuts_past_the_limit(clien
 @pytest.mark.parametrize("data, detail", [
     ({"goal": "x" * 201}, "too long"),
     ({"style": "vlog"}, "Unknown style"),
+    ({"caption": "yellow"}, "Caption style"),
+    ({"caption": '["yellow"]'}, "Caption style"),
+    ({"caption": '{"colour": "red"}'}, "Caption style"),
+    ({"caption": '{"size": 3}'}, "Caption style"),
 ])
 async def test_bad_brief_is_refused_and_nothing_is_kept(client, sample_video, data, detail):
     d = client.app.state.settings.data_dir / "projects"
@@ -83,3 +87,31 @@ async def test_bad_brief_is_refused_and_nothing_is_kept(client, sample_video, da
     assert r.status_code == 422 and detail in r.json()["detail"]
     assert (set(d.iterdir()) if d.is_dir() else set()) == before
     assert (await upload(client, sample_video, goal="y" * 200)).status_code == 201  # exactly 200 is fine
+
+
+def captions_op(p: dict) -> dict:
+    return next(o for o in p["ops"] if o["kind"] == "captions")
+
+
+async def test_caption_style_from_the_brief_starts_the_captions_op(client, sample_video, stub_ai):
+    """#102: the caption style picked on the last video is where the new video's captions op starts."""
+    style = {"highlight": "yellow", "size": "l", "position": "lower"}
+    r = await upload(client, sample_video, caption='{"highlight": "yellow", "size": "l", "position": "lower"}')
+    assert r.status_code == 201 and r.json()["brief"] == {"caption": style}
+    p = (await client.get(f"/api/projects/{r.json()['id']}")).json()
+    assert p["status"] == "ready", p
+    op = captions_op(p)
+    assert op["params"] == style and not op["edited"]
+
+
+async def test_unknown_caption_values_fall_back_to_the_defaults(client, sample_video, stub_ai):
+    r = await upload(client, sample_video, caption='{"highlight": "purple", "size": "s"}')
+    assert r.status_code == 201
+    p = (await client.get(f"/api/projects/{r.json()['id']}")).json()
+    assert captions_op(p)["params"] == {"highlight": "blue", "size": "s", "position": "bottom"}
+
+
+async def test_no_caption_style_keeps_the_default_captions_op(client, sample_video, stub_ai):
+    r = await upload(client, sample_video)
+    p = (await client.get(f"/api/projects/{r.json()['id']}")).json()
+    assert captions_op(p)["params"] == {}

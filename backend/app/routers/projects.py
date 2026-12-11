@@ -57,7 +57,7 @@ def _gb(n: int) -> str:
 NO_FILE = "Send the video as the form field 'file'"
 
 
-TEXT_FIELDS = ("style", "goal")  # small form fields kept next to the file (#100); any other part is dropped
+TEXT_FIELDS = ("style", "goal", "caption")  # small form fields kept next to the file (#100, #102); any other part is dropped
 TEXT_MAX = 2048  # bytes per text field: far above a 200-char goal, so too long is a 422 below, never memory
 
 
@@ -127,7 +127,8 @@ async def _receive(request: Request, dst: Path, limit: int, too_big: str) -> tup
 
 
 def _brief(fields: dict[str, bytes]) -> dict | None:
-    """The optional edit style (one of planner.STYLES) and goal (plain text, at most 200 characters), or 422."""
+    """The optional edit style (one of planner.STYLES), goal (plain text, at most 200 characters) and caption style,
+    or 422."""
     try:
         style = fields.get("style", b"").decode().strip()
         goal = " ".join(fields.get("goal", b"").decode().split())
@@ -137,7 +138,16 @@ def _brief(fields: dict[str, bytes]) -> dict | None:
         raise HTTPException(422, f"Unknown style. Pick one of: {', '.join(planner.STYLES)}")
     if len(goal) > planner.GOAL_MAX:
         raise HTTPException(422, f"The goal is too long: at most {planner.GOAL_MAX} characters")
-    brief = {k: v for k, v in (("style", style), ("goal", goal)) if v}
+    brief: dict[str, Any] = {k: v for k, v in (("style", style), ("goal", goal)) if v}
+    if raw := fields.get("caption"):  # last caption style (#102): JSON {highlight, size, position}
+        try:
+            cap = json.loads(raw)
+        except ValueError:
+            cap = None
+        if not (isinstance(cap, dict) and set(cap) <= set(overlays.CAPTION_STYLE)
+                and all(isinstance(v, str) for v in cap.values())):
+            raise HTTPException(422, "Caption style must be a JSON object of highlight, size and position")
+        brief["caption"] = overlays.caption_style(cap)  # unknown values fall back to the defaults
     return brief or None
 
 
@@ -167,7 +177,7 @@ async def _save_upload(request: Request, cfg: Settings, too_big: str) -> tuple[s
 
 @router.post("", response_model=ProjectRead, status_code=201)
 async def upload(request: Request, bg: BackgroundTasks, s: Session, cfg: Cfg) -> Project:
-    """Multipart field "file", optional "style" and "goal" (#100). The body is parsed here, after the size check,
+    """Multipart field "file", optional "style", "goal" (#100) and "caption" (#102). The body is parsed here, after the size check,
     not by FastAPI before it."""
     too_big = f"The file is larger than {_gb(cfg.max_upload_bytes)}"
     length = request.headers.get("content-length", "")

@@ -345,9 +345,10 @@ async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], s
             else:
                 await emit("animation", "skipped", 100, "Needs a transcript and LLM_BACKEND")
             ops += cuts
-            if words:
+            if words:  # starts in the caption style the user picked last (brief.caption, #102)
+                caption = overlays.caption_style(c) if (c := (p.brief or {}).get("caption")) else {}
                 ops.append(Op("captions", 0.0, dur, "Captions with the spoken word highlighted · most people watch muted",
-                              0.9, "auto", "captions", {}, {"words": len(words)}))
+                              0.9, "auto", "captions", caption, {"words": len(words)}))
             await emit("music", "skipped", 100, "Not built yet")
 
             # confidences and modes from past keep/undo decisions (#39)
