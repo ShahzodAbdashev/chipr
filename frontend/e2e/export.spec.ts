@@ -5,7 +5,7 @@ import { makeLesson } from './lesson'
 // GET /projects/{id}), a failed export with Try again, then a real 16:9 export and its .srt.
 test('export cards: recommended format, clips, failed + try again, download video and .srt', async ({ page }) => {
   await page.goto('/')
-  await page.locator('input[type=file]').setInputFiles(makeLesson('export-lesson'))
+  await page.locator('input[type=file]').setInputFiles(makeLesson('cards-lesson'))
   await expect(page).toHaveURL(/\/draft\?p=\w+/, { timeout: 120_000 })
   const id = new URL(page.url()).searchParams.get('p')!
 
@@ -46,14 +46,14 @@ test('export cards: recommended format, clips, failed + try again, download vide
   await expect(wide.getByText('Ready')).toBeVisible()
   const video = await page.request.get((await download.getAttribute('href'))!)
   expect(video.status()).toBe(200)
-  expect(video.headers()['content-disposition']).toBe('attachment; filename="export-lesson.mp4"')
+  expect(video.headers()['content-disposition']).toBe('attachment; filename="cards-lesson.mp4"')
 
   // the captions file of that export
   const srtLink = srt.getByRole('link', { name: 'Download .srt' })
-  await expect(srtLink).toHaveAttribute('href', /export\.srt\?v=\d+&dl=export-lesson$/)
+  await expect(srtLink).toHaveAttribute('href', /export\.srt\?v=\d+&dl=cards-lesson$/)
   const captions = await page.request.get((await srtLink.getAttribute('href'))!)
   expect(captions.status()).toBe(200)
-  expect(captions.headers()['content-disposition']).toBe('attachment; filename="export-lesson.srt"')
+  expect(captions.headers()['content-disposition']).toBe('attachment; filename="cards-lesson.srt"')
   await page.screenshot({ path: 'e2e/.shots/export-cards.png', fullPage: true })
 
   await page.getByRole('link', { name: 'Make another video' }).click()
