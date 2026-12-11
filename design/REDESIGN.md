@@ -28,3 +28,22 @@ feel like working *with* an editor agent rather than filling a form.
 - Works at 375 px, 1280 px, 1920 px wide.
 - Every task ends with a Playwright spec in `frontend/e2e/` for what the user sees, and a verify-chipr run (UI kind at
   least) with screenshots attached to the PR.
+
+## Look and feel (from screenshots of the reference, 2026-12-11)
+
+Screenshots are local only: `tmp/reference/cardboard-*.png` (gitignored, never commit them). Translate the feel, not the assets:
+
+- **Quiet dark canvas.** Near-black page that fades to a very dark blue-gray toward the bottom, plus one soft `#3F9CFB` glow low
+  in the hero. Body text soft gray (`--color-fg-muted`), headings white. Accent blue only on the one primary action per
+  screen. Everything else is neutral gray.
+- **Centered composer.** Upload is one rounded dark card (~560 px wide, radius 14-16 px, 1 px `--color-border`, a subtle
+  inner shadow). Placeholder "Describe your video, or drop it here…". The bottom row has a small "+" (choose file) at
+  left, the chip-selected mode at left, and a round send/upload arrow at right. Chips sit as small dark pills in a single
+  row under the card (scrolls sideways on phones).
+- **Floating previews.** 4-5 slightly tilted cards (rotate ±6-12°) scattered around the composer on desktop, showing
+  **CSS-only mocks of chipr's own screens** (a caption line, a cut marker, a 9:16 frame, a waveform). Hidden under 900 px.
+  Respect `prefers-reduced-motion` (no drift animation then).
+- **Timeline ruler motif.** A thin tick-mark strip (repeating-linear-gradient) along the bottom edge of the hero. It is a
+  video-editor signature that fits chipr.
+- **Headings.** Large and light: Manrope 300 at 48-56 px desktop, tight letter-spacing. Do not use the reference's fonts.
+- **Header.** Minimal: logo left, a few quiet gray links (or none), one white or blue primary button right.
