@@ -46,9 +46,8 @@ test('upload → analyze → review → update draft → report → export', asy
 
   await page.screenshot({ path: 'e2e/.shots/draft.png' })
 
-  // chat re-edit is not built: a real project cannot fake a new draft (#12)
-  await expect(page.getByText('Chat editing is not built yet', { exact: false })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled()
+  // chat re-edit is not built: the Director panel (#92) says so and never fakes a new draft (#12)
+  await expect(page.getByRole('complementary', { name: 'Director' })).toContainText('No transcript, so only pauses were cut')
   await expect(page.getByRole('button', { name: 'Change', exact: true })).toHaveCount(0)
 
   // Before / After switch between the upload and the draft
@@ -100,8 +99,10 @@ test('upload → analyze → review → update draft → report → export', asy
   await expect(page.getByText(/s shorter/)).toBeVisible()
   await expect(page.getByText(/Recommended \d\d:\d\d · Fits one video/)).toBeVisible()
   // a measured problem is a timed suggestion: its time plays the original there (#37)
-  await expect(page.getByText(/is dark: brighten it/)).toBeVisible()
-  await page.getByRole('button', { name: '00:04–00:08' }).click()
+  // (the Director panel shows the same suggestions, so look inside the Report tab)
+  const report = page.getByRole('tabpanel')
+  await expect(report.getByText(/is dark: brighten it/)).toBeVisible()
+  await report.getByRole('button', { name: '00:04–00:08' }).click()
   await expect(video).toHaveAttribute('src', /proxy\.mp4$/)
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 30_000 }).toBeGreaterThan(3.5)
   await page.getByRole('button', { name: 'After' }).click()

@@ -55,6 +55,12 @@ export const defaultProject: Project = {
   decisions: { c3: 'keep', c6: 'keep' },
   version: 'd2',
   edits: EDITS,
+  report: {
+    topic: 'Building a small REST API in Go', title: 'REST API in Go in 4 minutes',
+    length: { raw: 276, draft: 238, saved: 38 },
+    format: { main: 'youtube', why: 'A lesson with code on screen reads best wide', clips: [] },
+    suggestions: [{ at: 83, end: 95, text: 'You sound tired here: re-record it or keep it short' }],
+  },
 }
 
 /** A just-uploaded video: nothing of the previous project (edits, report, draft) is kept, even if analysis fails (#59). */
