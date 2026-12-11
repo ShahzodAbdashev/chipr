@@ -22,6 +22,11 @@ describe('toEdit', () => {
     expect(e.applied).toBe(true)
   })
 
+  it("user cut (#101): titled with the words cut", () => {
+    const e = toEdit(op({ op_id: 'u1', agent: 'user', why: 'You cut this', confidence: 1, decision: 'keep', params: { text: 'bugun biz Go' } }))
+    expect(e).toMatchObject({ kind: 'Cut', title: "You cut: 'bugun biz Go'", why: 'Your edit · from the transcript', applied: true })
+  })
+
   it('proposed template: asks the user to keep it', () => {
     const e = toEdit(op({ kind: 'steps', agent: 'animation', mode: 'proposed', confidence: 0.75, why: 'lists three steps',
       params: { heading: 'Uchta qadam', items: ['Router', 'Handler'] } }))

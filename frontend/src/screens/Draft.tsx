@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as RKeyboardEvent, type MouseEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Logo, Icon } from '../ui'
-import { editWords, getTimeline, mmss, projectPatch, rejectWordFix, span, startRender, waitRender, type OpChange, type Report } from '../api'
+import { cutWords, editWords, getTimeline, toEdit, mmss, projectPatch, rejectWordFix, span, startRender, waitRender, type OpChange, type Report } from '../api'
 import { useStore, type Edit, type Decision, type Project } from '../store'
 import { removes, rows, seekTo, suggestions, SURE, type Group } from '../review'
 import type { ApiTimeline } from '../timeline'
@@ -131,7 +131,7 @@ export default function Draft() {
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(4)
   const inputRef = useRef<HTMLInputElement>(null)
-  const [tab, setTab] = useState<'edits' | 'report' | 'captions'>('edits')
+  const [tab, setTab] = useState<'edits' | 'report' | 'transcript'>('edits')
   const [dirty, setDirty] = useState(false)
   const [rendering, setRendering] = useState(false)
   const [renderPct, setRenderPct] = useState(0)
@@ -246,6 +246,55 @@ export default function Draft() {
   })
   const fixes = tl ? suggestedEdits(tl.lines) : []
   const capOp = EDITS.find((e) => e.op?.kind === 'captions')?.op
+
+  // Transcript tab (#101): select a run of words (drag, Shift+click, Shift+arrows, tap first then last) -> Cut / Fix text
+  const [sel, setSel] = useState<{ a: number; b: number } | null>(null) // a: anchor, b: moving end (word numbers)
+  const [fix, setFix] = useState<{ i: number; n: number }>()
+  const [cutting, setCutting] = useState(false)
+  const drag = useRef(false)
+  const order = tl ? tl.lines.flatMap((l) => (l.words ?? []).map((w) => w.i)) : []
+  const [lo, hi] = sel ? [Math.min(sel.a, sel.b), Math.max(sel.a, sel.b)] : [0, -1]
+  const chosen = tl ? tl.lines.flatMap((l) => l.words ?? []).filter((w) => w.i >= lo && w.i <= hi && !w.hidden) : []
+  const wordAt = (t: EventTarget) => { const el = (t as Element).closest?.('[data-i]'); return el ? Number(el.getAttribute('data-i')) : null }
+  const pickDown = (e: RPointerEvent) => {
+    const i = wordAt(e.target)
+    if (i == null) return
+    // touch has no drag-select without blocking scroll: a second tap extends a one-word selection
+    if (sel && (e.shiftKey || (e.pointerType !== 'mouse' && sel.a === sel.b && sel.a !== i))) setSel({ a: sel.a, b: i })
+    else { setSel({ a: i, b: i }); drag.current = e.pointerType === 'mouse' }
+  }
+  const pickOver = (e: RPointerEvent) => {
+    const i = drag.current && e.buttons === 1 ? wordAt(e.target) : null
+    if (i != null) setSel((s) => s && { a: s.a, b: i })
+  }
+  const pickKey = (e: RKeyboardEvent) => {
+    if ((e.target as Element).closest('form, input')) return
+    if (e.key === 'Escape') return setSel(null)
+    const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+    if (!d || !order.length) return
+    e.preventDefault()
+    const k = sel ? order.indexOf(sel.b) : -1
+    const i = order[k < 0 ? 0 : Math.min(order.length - 1, Math.max(0, k + d))]
+    setSel(e.shiftKey && sel ? { a: sel.a, b: i } : { a: i, b: i })
+  }
+  const cut = async () => {
+    if (!sel || cutting) return
+    setCutting(true)
+    setSaveError('')
+    try {
+      const op = await cutWords(project.projectId!, lo, hi)
+      const e = toEdit(op)
+      setProject({ edits: [...EDITS, e], decisions: { ...dec, [op.op_id]: 'keep' } })
+      setSel(null)
+      setDirty(true)
+      setSaid(`Saved · ${e.title} · Update draft to see it`)
+      setTl(await getTimeline(project.projectId!))
+    } catch (x) {
+      setSaveError((x as Error).message)
+    } finally {
+      setCutting(false)
+    }
+  }
 
   // review list: rows, and the flat order J/K walk through (open groups: the group, then its cards)
   const list = rows(EDITS, reviewFirst)
@@ -394,22 +443,32 @@ export default function Draft() {
               <span className="dr-hint" role={renderError ? 'alert' : 'status'}>{rendering ? `Rendering the new draft… ${renderPct}%` : renderError ? `Render failed · ${renderError}` : stale ? 'Your changes are not in the video yet' : `Draft ${project.draft?.version ?? 1} · ${project.draftDuration}`}</span>
               <button className="btn btn--sm btn--primary" disabled={!stale || rendering} onClick={rerender}>{rendering ? `Rendering… ${renderPct}%` : 'Update draft'}</button>
             </div>}
-            {live && <div role="tablist" aria-label="Edits, captions or report" className="dr-seg dr-tabs">
+            {live && <div role="tablist" aria-label="Edits, transcript or report" className="dr-seg dr-tabs">
               <button role="tab" id="dr-tab-edits" aria-controls="dr-panel" aria-selected={tab === 'edits'} className={tab === 'edits' ? 'is-on' : ''} onClick={() => setTab('edits')}>Edits</button>
-              <button role="tab" id="dr-tab-captions" aria-controls="dr-panel" aria-selected={tab === 'captions'} className={tab === 'captions' ? 'is-on' : ''} onClick={() => setTab('captions')}>Captions</button>
+              <button role="tab" id="dr-tab-transcript" aria-controls="dr-panel" aria-selected={tab === 'transcript'} className={tab === 'transcript' ? 'is-on' : ''} onClick={() => setTab('transcript')}>Transcript</button>
               <button role="tab" id="dr-tab-report" aria-controls="dr-panel" aria-selected={tab === 'report'} className={tab === 'report' ? 'is-on' : ''} onClick={() => setTab('report')}>Report</button>
             </div>}
           </div>
           <div id="dr-panel" className="dr-panel" role={live ? 'tabpanel' : undefined} aria-labelledby={live ? `dr-tab-${tab}` : undefined}>
-          {tab === 'report' ? <ReportPanel r={project.report} onSeek={seek} /> : tab === 'captions' ? <div className="dr-captions">
-            {!tl ? <p className="dr-hint">Loading the captions…</p> : !tl.lines.length ? <p className="dr-hint">No captions · the video has no transcript</p> : <>
+          {tab === 'report' ? <ReportPanel r={project.report} onSeek={seek} /> : tab === 'transcript' ? <div className="dr-captions">
+            {!tl ? <p className="dr-hint">Loading the transcript…</p> : !tl.lines.length ? <p className="dr-hint">No words · the video has no transcript</p> : <>
               {capOp && <CaptionStyleRow op={capOp} change={(c) => change(capOp.op_id, c)} />}
-              <p className="dr-hint">Fix a wrong word: Edit, change it, Save. Then Update draft. Times are in the draft.</p>
+              <p className="dr-hint">Select words (drag, Shift+click or Shift+arrows) to cut them or fix their text. Then Update draft. Times are in the draft.</p>
+              {sel && <div className="dr-selbar" role="toolbar" aria-label="Selected words">
+                <span className="dr-selbar__text">{chosen.length} {chosen.length === 1 ? 'word' : 'words'} · ‘{chosen.map((w) => w.w).join(' ')}’</span>
+                <button className="btn btn--sm btn--primary" disabled={cutting} onClick={cut}><Icon.Scissors width={14} height={14} />Cut</button>
+                <button className="btn btn--sm" onClick={() => setFix((f) => ({ i: lo, n: (f?.n ?? 0) + 1 }))}><Icon.Pencil width={14} height={14} />Fix text</button>
+                <button className="btn btn--sm btn--ghost" aria-label="Clear selection" onClick={() => setSel(null)}><Icon.X width={14} height={14} /></button>
+              </div>}
               {!!fixes.length && <div className="dr-aside__row">
                 <span className="dr-hint">AI found {fixes.length} possible {fixes.length === 1 ? 'mistake' : 'mistakes'} · highlighted, click one to check</span>
                 <button className="btn btn--sm" onClick={() => saveWords(fixes).catch((e: Error) => setSaveError(e.message))}>Accept all ({fixes.length})</button>
               </div>}
-              {tl.lines.map((l) => <CaptionLine key={`${l.start}-${l.words?.[0]?.i ?? l.text}`} line={l} onSeek={(t) => seek(t, 'after')} save={saveWords} reject={rejectFix} />)}
+              <div role="group" tabIndex={0} aria-label="Transcript · arrows pick a word, Shift+arrows select more, Esc clears" className="dr-words"
+                onPointerDown={pickDown} onPointerOver={pickOver} onPointerUp={() => { drag.current = false }} onKeyDown={pickKey}>
+                {tl.lines.map((l) => <CaptionLine key={`${l.start}-${l.words?.[0]?.i ?? l.text}`} line={l} onSeek={(t) => seek(t, 'after')} save={saveWords} reject={rejectFix}
+                  selected={(i) => i >= lo && i <= hi} fix={fix && l.words?.some((w) => w.i === fix.i) ? fix : undefined} />)}
+              </div>
             </>}
           </div> : <>
           {(anims >= animCap || !!dropped.length) && <div className="dr-banner">

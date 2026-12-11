@@ -107,6 +107,15 @@ export async function changeOp(id: string, opId: string, change: OpChange): Prom
   return r.json()
 }
 
+// Cut transcript words from..to (both included): a new op on word edges, already kept. 422/409 detail as the error.
+export async function cutWords(id: string, from: number, to: number): Promise<ApiOp> {
+  const r = await fetch(`${API}/api/projects/${id}/ops`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'cut', from_word: from, to_word: to }),
+  })
+  if (!r.ok) throw new Error(safeDetail(await r.text()) ?? `Not cut (${r.status})`)
+  return r.json()
+}
+
 // Fix caption words: i = transcript word number, w = new text ("" hides the word)
 export async function editWords(id: string, edits: { i: number; w: string }[]): Promise<number> {
   const r = await fetch(`${API}/api/projects/${id}/words`, {
@@ -184,7 +193,7 @@ export const span = (a: number, b?: number | null) => mmss(a) + (b != null && Ma
 
 const list = (v: P[string]) => (Array.isArray(v) ? v.join(' · ') : '')
 const LABEL: Record<string, (o: ApiOp) => string> = {
-  cut: (o) => o.why,
+  cut: (o) => (o.agent === 'user' ? `You cut: '${o.params.text ?? ''}'` : o.why),
   voice: () => 'Cleaned and leveled your voice',
   captions: () => 'Captions, spoken word highlighted',
   speed: (o) => `Speed up ${o.params.rate ?? 1.25}x`,
@@ -215,7 +224,8 @@ export function toEdit(op: ApiOp): Edit {
     confidence: op.confidence,
     ...(WHOLE.has(op.kind) ? {} : { start: op.start, end: op.end }),
     op,
-    why: `${op.kind === 'cut' ? '' : op.why + ' · '}${op.mode === 'auto' ? `Applied automatically · ${sure}` : `Suggested · ${sure}, keep it to apply`}`,
+    why: op.agent === 'user' ? 'Your edit · from the transcript'
+      : `${op.kind === 'cut' ? '' : op.why + ' · '}${op.mode === 'auto' ? `Applied automatically · ${sure}` : `Suggested · ${sure}, keep it to apply`}`,
   }
 }
 
