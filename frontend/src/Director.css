@@ -1,0 +1,18 @@
+.director { min-width: 0; display: flex; flex-direction: column; overflow: hidden; font-size: 13px; line-height: 19px; }
+.director__head { padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--color-border); }
+.director__name { font-weight: 700; font-size: 14px; }
+.director__log { flex: 1; min-height: 0; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.director__msg { margin: 0; padding: 10px 12px; border-radius: 12px; background: #000; border: 1px solid var(--color-border); color: var(--color-fg-muted); display: flex; flex-direction: column; gap: 8px; }
+.director__msg p { margin: 0; }
+.director__msg b { color: var(--color-fg); font-weight: 600; }
+.director__msg--you { align-self: flex-end; max-width: 88%; background: var(--color-surface-2); color: var(--color-fg); }
+.director__pair { display: flex; flex-direction: column; gap: 10px; }
+.director__sub { display: block; color: var(--color-fg-subtle); font-size: 12px; }
+.director__list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.director__at { padding: 0; border: 0; background: none; color: var(--color-accent-light); font-size: inherit; cursor: pointer; }
+.director__at:hover { text-decoration: underline; }
+.director__wait { align-self: flex-start; }
+.director__ask { padding: 12px; border-top: 1px solid var(--color-border); display: flex; gap: 8px; }
+.director__input { flex: 1; height: 40px; font-size: 13px; border-radius: 10px; }
+.director__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.director-open { align-self: flex-start; }

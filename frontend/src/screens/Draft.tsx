@@ -6,10 +6,10 @@ import { useStore, type Edit, type Decision, type Project } from '../store'
 import { removes, rows, seekTo, suggestions, SURE, type Group } from '../review'
 import type { ApiTimeline } from '../timeline'
 import { CaptionLine, CaptionStyleRow, OpEdit, editable } from './EditForms'
+import Director, { NO_SPEECH } from '../Director'
 import { isEdited, suggestedEdits } from '../edits'
 import './Draft.css'
 
-const EXAMPLES = ['make the intro faster', 'remove that animation', 'add subtitles in English', 'use calmer music']
 const INITIAL_VERSIONS = [
   { id: 'orig', name: 'Original', meta: 'Your file · never changed' },
   { id: 'd1', name: 'Draft 1', meta: 'First AI pass · 7 edits' },
@@ -25,8 +25,8 @@ const KEYS = new Set(['j', 'k', 'y', 'u'])
 // (stopPropagation: a card inside a group is the one picked, not the group)
 const onCard = (jump?: () => void) => (ev: MouseEvent) => { ev.stopPropagation(); if (jump && !(ev.target as HTMLElement).closest('button, input, form')) jump() }
 
-function EditCard({ edit, decision, cur, onDecide, onChange, onFocus, jump, editor }: {
-  edit: Edit; decision: Decision; cur: boolean; onDecide: (v: 'keep' | 'undo') => void; onChange?: () => void; onFocus: () => void; jump?: () => void
+function EditCard({ edit, decision, cur, onDecide, onFocus, jump, editor }: {
+  edit: Edit; decision: Decision; cur: boolean; onDecide: (v: 'keep' | 'undo') => void; onFocus: () => void; jump?: () => void
   editor?: ReactNode
 }) {
   const state = decision ?? (edit.applied ? 'applied' : 'review')
@@ -47,7 +47,6 @@ function EditCard({ edit, decision, cur, onDecide, onChange, onFocus, jump, edit
       <div className="dr-card__actions">
         <button aria-pressed={decision === 'keep'} aria-label={`Keep: ${edit.title}`} className={'btn btn--ghost btn--sm dr-keep' + (decision === 'keep' ? ' is-on' : '')} onClick={() => onDecide('keep')}><Icon.Check width={14} height={14} strokeWidth={2.4} />Keep</button>
         <button aria-pressed={decision === 'undo'} aria-label={`Undo: ${edit.title}`} className={'btn btn--ghost btn--sm dr-undo' + (decision === 'undo' ? ' is-on' : '')} onClick={() => onDecide('undo')}><Icon.X width={14} height={14} strokeWidth={2.4} />Undo</button>
-        {onChange && <button aria-label={`Change: ${edit.title}`} className="btn btn--ghost btn--sm" onClick={onChange}><Icon.Pencil width={14} height={14} />Change</button>}
         {editor}
       </div>
     </article>
@@ -89,12 +88,13 @@ function At({ t, end, onSeek }: { t: number; end?: number | null; onSeek: (t: nu
   return <button className="mono dr-at" title="Play the original here" onClick={() => onSeek(t)}>{span(t, end)}</button>
 }
 
-function ReportPanel({ r, onSeek }: { r?: Report; onSeek: (t: number) => void }) {
-  if (!r) return <p className="dr-hint dr-report__empty">No report yet. It needs a transcript and the AI step.</p>
+function ReportPanel({ r, speech, onSeek }: { r?: Report; speech: boolean; onSeek: (t: number) => void }) {
+  if (!r) return <p className="dr-hint dr-report__empty">{speech ? 'No report yet. It needs the AI step.' : NO_SPEECH}</p>
   const q = r.quality
   const len = r.length
   return (
     <div className="dr-report">
+      {!speech && <p className="dr-hint">{NO_SPEECH}</p>}
       {!!r.degraded?.length && <p role="alert" className="error">Failed: {r.degraded.join(', ')}. This draft has only the basic cuts. Upload again later for the full edit.</p>}
       {q && <section><span className="dr-label">Quality · {q.overall}/100</span>
         {q.audio && <p className="dr-hint">Sound {q.audio.score}/100 · {q.audio.issues.join(', ') || 'clean'}</p>}
@@ -124,13 +124,9 @@ export default function Draft() {
   const { project, setProject, decide: save } = store
   const [saveError, setSaveError] = useState('')
   const [view, setView] = useState<'before' | 'after'>('after')
-  const [versions, setVersions] = useState(INITIAL_VERSIONS)
   const [selected, setSelected] = useState<string>(project.version)
-  const [text, setText] = useState('')
-  const [sending, setSending] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(4)
-  const inputRef = useRef<HTMLInputElement>(null)
   const [tab, setTab] = useState<'edits' | 'report' | 'transcript'>('edits')
   const [dirty, setDirty] = useState(false)
   const [rendering, setRendering] = useState(false)
@@ -191,12 +187,6 @@ export default function Draft() {
     const id = setInterval(() => setTime((t) => (t + 1 >= cap ? (setPlaying(false), cap) : t + 1)), 1000)
     return () => clearInterval(id)
   }, [playing, cap])
-
-  useEffect(() => {
-    if (!sending) return
-    const id = setTimeout(() => setSending(false), 1200)
-    return () => clearTimeout(id)
-  }, [sending])
 
   const EDITS = project.edits
   const dec = project.decisions
@@ -336,20 +326,25 @@ export default function Draft() {
     if (live) setView(id === 'orig' ? 'before' : 'after')
     if ((STORE_VERSIONS as string[]).includes(id)) setProject({ version: id as Project['version'] })
   }
-  // demo only: chat re-edit is not built (#3), so a real project never fakes a new draft (#12)
-  const send = () => {
-    const t = text.trim()
-    if (live || !t || sending) return
-    const id = `d${versions.length}`
-    setVersions((v) => [...v, { id, name: `Draft ${v.length}`, meta: `After "${t}"` }])
-    setSelected(id)
-    setText('')
-    setSending(true)
+  // Director (#92): "N edits wait for you" opens the Edits tab at the first card to review, its group opened
+  const [director, setDirector] = useState(true)
+  const [focusId, setFocusId] = useState('')
+  const review = () => {
+    const first = list.flatMap((r) => ('key' in r ? r.edits.map((e) => [e, r.key] as const) : [r.edit, ...(r.sub ?? [])].map((e) => [e, ''] as const)))
+      .find(([e]) => !dec[e.id] && !e.applied)
+    if (!first) return
+    setTab('edits')
+    if (first[1]) setOpen((s) => new Set(s).add(first[1]))
+    setFocusId(first[0].id)
   }
-  const ask = (title: string) => {
-    setText(`change: ${title} · `)
-    inputRef.current?.focus()
-  }
+  useEffect(() => {
+    const el = focusId && listRef.current?.querySelector<HTMLElement>(`[data-nav="${CSS.escape(focusId)}"]`)
+    if (!el) return
+    el.focus()
+    el.scrollIntoView({ block: 'nearest' })
+    setFocusId('')
+  }, [focusId, tab, open])
+  const speech = EDITS.some((e) => e.kind === 'Captions')
 
   return (
     <div className="dr">
@@ -360,6 +355,7 @@ export default function Draft() {
           <span className="dr-header__step">· step 3 of 4</span>
         </div>
         <div className="dr-header__right">
+          <button className="btn btn--ghost" aria-expanded={director} aria-controls="director" onClick={() => setDirector((d) => !d)}>Director</button>
           <Link to="/editor" className="dr-pro"><span className="dr-pro__track" aria-hidden="true"><span className="dr-pro__knob" /></span>Pro mode · timeline</Link>
           <Link to={`/export?${project.projectId ? `p=${project.projectId}&` : ''}target=reels`} className="btn btn--accent"><Icon.Phone width={14} height={16} />Make Reels version</Link>
           <Link to="/export" className="btn btn--primary">Export</Link>
@@ -390,26 +386,13 @@ export default function Draft() {
             </div>}
           </div>
 
-          <div className="card dr-talk">
-            <label htmlFor="talk" className="dr-label">Tell the AI what to change</label>
-            {live && <span className="dr-hint">Chat editing is not built yet. Use Keep / Undo on each edit, then Update draft.</span>}
-            <div className="dr-talk__row">
-              <input ref={inputRef} id="talk" className="input dr-talk__input" placeholder="make the intro faster…" value={text} disabled={live}
-                onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} />
-              <button className="btn btn--primary btn--lg dr-send" onClick={send} disabled={live || sending}>{sending ? 'AI is applying…' : 'Send'}</button>
-            </div>
-            {!live && <div className="dr-chips">
-              {EXAMPLES.map((e) => <button key={e} className="dr-chip" onClick={() => { setText(e); inputRef.current?.focus() }}>{e}</button>)}
-            </div>}
-          </div>
-
           <div className="dr-versions">
             <div className="dr-versions__head">
               <span className="dr-label">Versions</span>
               <span className="dr-hint">{live ? 'Your upload, never changed, and the latest draft' : 'Saved after every AI pass · go back any time'}</span>
             </div>
             <div className="dr-versions__row">
-              {(live ? [INITIAL_VERSIONS[0], { id: 'd1', name: `Draft ${project.draft?.version ?? 1}`, meta: `${project.draftDuration} · with your decisions` }] : versions).map((v) => (
+              {(live ? [INITIAL_VERSIONS[0], { id: 'd1', name: `Draft ${project.draft?.version ?? 1}`, meta: `${project.draftDuration} · with your decisions` }] : INITIAL_VERSIONS).map((v) => (
                 <button key={v.id} className={'dr-version' + (selected === v.id ? ' is-on' : '')} onClick={() => pickVersion(v.id)}>
                   <span className="dr-version__name">{v.name}</span>
                   <span className="dr-version__meta">{v.meta}</span>
@@ -450,7 +433,7 @@ export default function Draft() {
             </div>}
           </div>
           <div id="dr-panel" className="dr-panel" role={live ? 'tabpanel' : undefined} aria-labelledby={live ? `dr-tab-${tab}` : undefined}>
-          {tab === 'report' ? <ReportPanel r={project.report} onSeek={seek} /> : tab === 'transcript' ? <div className="dr-captions">
+          {tab === 'report' ? <ReportPanel r={project.report} speech={speech} onSeek={seek} /> : tab === 'transcript' ? <div className="dr-captions">
             {!tl ? <p className="dr-hint">Loading the transcript…</p> : !tl.lines.length ? <p className="dr-hint">No words · the video has no transcript</p> : <>
               {capOp && <CaptionStyleRow op={capOp} change={(c) => change(capOp.op_id, c)} />}
               <p className="dr-hint">Select words (drag, Shift+click or Shift+arrows) to cut them or fix their text. Then Update draft. Times are in the draft.</p>
@@ -485,7 +468,7 @@ export default function Draft() {
           <div ref={listRef} className="dr-aside__list" aria-label="Edits · keys: J next, K previous, Y keep, U undo" role="region">
             {list.map((r) => {
               const card = (e: Edit) => <EditCard key={e.id} edit={e} decision={dec[e.id]} cur={cur === e.id} onDecide={(v) => decide(e.id, v)}
-                onChange={live ? undefined : () => ask(e.title)} onFocus={() => setCur(e.id)} jump={jumpTo(e)}
+                onFocus={() => setCur(e.id)} jump={jumpTo(e)}
                 editor={live && editable(e.op) ? <OpEdit op={e.op} label={e.title} change={(c) => change(e.id, c)} onPlay={seek} /> : undefined} />
               if (!('key' in r)) return r.sub ? <div key={r.edit.id} className="dr-family">{card(r.edit)}<div className="dr-sub">{r.sub.map(card)}</div></div> : card(r.edit)
               const k = 'g:' + r.key
@@ -496,6 +479,8 @@ export default function Draft() {
           </>}
           </div>
         </aside>
+        {director && <Director report={project.report} speech={speech} waiting={left} applied={EDITS.filter((e) => e.applied && e.kind === 'Cut').length}
+          onSeek={seek} onReview={review} onClose={() => setDirector(false)} />}
       </main>
     </div>
   )

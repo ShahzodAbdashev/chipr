@@ -6,12 +6,13 @@ import { editWords, getProject, getTimeline, mmss, projectPatch, rejectWordFix, 
 import { buildTracks, ticks, toOut, type ApiTimeline, type Clip, type Kind } from '../timeline'
 import { CaptionLine, OpEdit, editable } from './EditForms'
 import { isEdited } from '../edits'
+import Director from '../Director'
 import './Editor.css'
 
 const FPS = 25
 const MENUS = ['File', 'Edit', 'Clip', 'Sequence', 'AI', 'Window', 'Help']
 const LEFT_TABS = [['media', 'Media'], ['anim', 'Animations'], ['sfx', 'Sound FX'], ['apps', 'Apps']] as const
-const RIGHT_TABS = [['chat', 'AI assistant'], ['props', 'Properties']] as const
+const RIGHT_TABS = [['director', 'Director'], ['props', 'Properties']] as const
 const SFX = [['Whoosh', '3 spots found'], ['Pop', 'on titles'], ['Keyboard click', 'code scenes'], ['Rise', 'before reveal'], ['Soft impact', ''], ['Notification', '']]
 const APPS = [
   ['S', 'Stock footage', 'B-roll matched to what you say', 'Open'],
@@ -20,10 +21,6 @@ const APPS = [
   ['T', 'Translate', 'Captions and dubbing', 'Connect'],
   ['P', 'Thumbnail maker', 'From your best frame', 'Open'],
   ['R', 'Social publisher', 'Post to your channels', 'Connect'],
-]
-const EXAMPLE_CHAT = [
-  { ai: false, text: 'Cut all the silences and add captions in my brand colors' },
-  { ai: true, text: 'Done · removed long pauses and added captions on track T1 in your brand blue.' },
 ]
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -50,7 +47,7 @@ function LiveEditor({ id }: { id: string }) {
   const { project, setProject, decide: save, change: storeChange } = useStore()
   const [saveError, setSaveError] = useState('')
   const [left, setLeft] = useState<string>('anim')
-  const [right, setRight] = useState<string>('props')
+  const [right, setRight] = useState<string>('director')
   const [proj, setProj] = useState<ApiProject>()
   const [tl, setTl] = useState<ApiTimeline>()
   const [error, setError] = useState('')
@@ -136,6 +133,9 @@ function LiveEditor({ id }: { id: string }) {
   const selOp = ops.find((o) => o.op_id === selClip?.opId)
   const selLine = selTrack?.kind === 'cap' ? tl.lines[Number(sel.slice(4))] : undefined // caption clip ids are line<i>
   const anims = tracks.find((t) => t.kind === 'anim')!.clips
+  // Director (#92): "N edits wait for you" selects the first one on the timeline; report times are in the original's time
+  const waiting = ops.filter((o) => o.mode === 'proposed' && !o.decision)
+  const reviewFirst = () => { const c = tracks.flatMap((t) => t.clips).find((x) => waiting.some((o) => o.op_id === x.opId)); if (c) pick(c) }
 
   return (
     <div className="ed">
@@ -227,18 +227,10 @@ function LiveEditor({ id }: { id: string }) {
           <div role="tablist" className="ed-tabs">
             {RIGHT_TABS.map(([id, label]) => <button key={id} role="tab" aria-selected={right === id} className={'ed-tab' + (right === id ? ' is-on' : '')} onClick={() => setRight(id)}>{label}</button>)}
           </div>
-          {right === 'chat' ? <>
-            <div className="ed-chat">
-              <p className="ed-hint">Example · chat editing is not built yet. Use Keep / Undo on each edit.</p>
-              {EXAMPLE_CHAT.map((c, i) => <div key={i} className={'ed-msg' + (c.ai ? ' ed-msg--ai' : '')}><span className="ed-msg__text">{c.text}</span></div>)}
-            </div>
-            <div className="ed-ask">
-              <div className="ed-ask__row">
-                <label htmlFor="ask" className="ed-sr">Ask AI to edit</label>
-                <input id="ask" className="ed-ask__input" placeholder="chat editing comes later…" disabled />
-              </div>
-            </div>
-          </> : (
+          {right === 'director' ? (
+            <Director report={proj.report ?? undefined} speech={ops.some((o) => o.kind === 'captions')} waiting={waiting.length}
+              applied={ops.filter((o) => o.kind === 'cut' && o.mode === 'auto').length} onSeek={(t) => seek(toOut(tl.segs, t, tl.duration))} onReview={reviewFirst} />
+          ) : (
             <div className="ed-props">
               <div className="ed-props__sel">
                 <span className="ed-subtle ed-12">Selected clip</span>

@@ -36,15 +36,12 @@
 .dr-play:hover { background: var(--color-accent-hover); }
 .dr-time { font-size: 12px; padding: 4px 8px; border-radius: 6px; background: rgba(0,0,0,0.6); }
 
-/* talk box */
-.dr-talk { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-.dr-talk__row { display: flex; gap: 8px; }
-.dr-talk__input { flex: 1; }
-.dr-send { padding: 0 20px; font-size: 14px; }
-.dr-send:disabled { cursor: default; opacity: 0.8; }
-.dr-chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.dr-chip { height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--color-border); background: transparent; color: var(--color-fg-muted); font-size: 12px; }
-.dr-chip:hover { background: var(--color-surface); color: var(--color-fg); }
+/* Director panel (#92): third column; on phones right under the player */
+.dr-main > .director { flex: 1 1 320px; height: 880px; }
+@media (max-width: 640px) {
+  .dr-main > .director { order: 1; height: auto; max-height: 560px; }
+  .dr-aside { order: 2; }
+}
 
 /* versions */
 .dr-versions { display: flex; flex-direction: column; gap: 10px; }
