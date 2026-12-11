@@ -46,6 +46,21 @@ test('select 3 words in the Transcript, cut, update the draft, see it in Pro mod
   await expect(page.getByLabel(/^Word \d+: REST$/)).toBeFocused()
   await page.getByLabel(/^Word \d+: REST$/).press('Escape')
 
+  // mouse drag from word 1 to word 3 selects all three; the bar showing up does not move the words under the pointer
+  await bar.getByRole('button', { name: 'Clear selection' }).click()
+  await expect(bar).toHaveCount(0)
+  const first = words.getByText('Salom', { exact: true })
+  const a = (await first.boundingBox())!
+  const b = (await words.getByText('bugun', { exact: true }).boundingBox())!
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2)
+  await page.mouse.down()
+  await expect(bar).toContainText('1 word · ‘Salom’')
+  expect((await first.boundingBox())!.y).toBe(a.y)
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 10 })
+  await page.mouse.up()
+  await expect(bar).toContainText("3 words · ‘Salom do'stlar bugun’")
+  expect((await first.boundingBox())!.y).toBe(a.y)
+
   // click a word, Shift+→ twice: three words; Cut
   await words.getByText('bugun', { exact: true }).click()
   await page.keyboard.press('Shift+ArrowRight')

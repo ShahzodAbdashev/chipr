@@ -450,16 +450,10 @@ export default function Draft() {
             </div>}
           </div>
           <div id="dr-panel" className="dr-panel" role={live ? 'tabpanel' : undefined} aria-labelledby={live ? `dr-tab-${tab}` : undefined}>
-          {tab === 'report' ? <ReportPanel r={project.report} onSeek={seek} /> : tab === 'transcript' ? <div className="dr-captions">
+          {tab === 'report' ? <ReportPanel r={project.report} onSeek={seek} /> : tab === 'transcript' ? <><div className="dr-captions">
             {!tl ? <p className="dr-hint">Loading the transcript…</p> : !tl.lines.length ? <p className="dr-hint">No words · the video has no transcript</p> : <>
               {capOp && <CaptionStyleRow op={capOp} change={(c) => change(capOp.op_id, c)} />}
               <p className="dr-hint">Select words (drag, Shift+click or Shift+arrows) to cut them or fix their text. Then Update draft. Times are in the draft.</p>
-              {sel && <div className="dr-selbar" role="toolbar" aria-label="Selected words">
-                <span className="dr-selbar__text">{chosen.length} {chosen.length === 1 ? 'word' : 'words'} · ‘{chosen.map((w) => w.w).join(' ')}’</span>
-                <button className="btn btn--sm btn--primary" disabled={cutting} onClick={cut}><Icon.Scissors width={14} height={14} />Cut</button>
-                <button className="btn btn--sm" onClick={() => setFix((f) => ({ i: lo, n: (f?.n ?? 0) + 1 }))}><Icon.Pencil width={14} height={14} />Fix text</button>
-                <button className="btn btn--sm btn--ghost" aria-label="Clear selection" onClick={() => setSel(null)}><Icon.X width={14} height={14} /></button>
-              </div>}
               {!!fixes.length && <div className="dr-aside__row">
                 <span className="dr-hint">AI found {fixes.length} possible {fixes.length === 1 ? 'mistake' : 'mistakes'} · highlighted, click one to check</span>
                 <button className="btn btn--sm" onClick={() => saveWords(fixes).catch((e: Error) => setSaveError(e.message))}>Accept all ({fixes.length})</button>
@@ -470,7 +464,14 @@ export default function Draft() {
                   selected={(i) => i >= lo && i <= hi} fix={fix && l.words?.some((w) => w.i === fix.i) ? fix : undefined} />)}
               </div>
             </>}
-          </div> : <>
+          </div>
+          {sel && <div className="dr-selbar" role="toolbar" aria-label="Selected words">
+            <span className="dr-selbar__text">{chosen.length} {chosen.length === 1 ? 'word' : 'words'} · ‘{chosen.map((w) => w.w).join(' ')}’</span>
+            <button className="btn btn--sm btn--primary" disabled={cutting} onClick={cut}><Icon.Scissors width={14} height={14} />Cut</button>
+            <button className="btn btn--sm" onClick={() => setFix((f) => ({ i: lo, n: (f?.n ?? 0) + 1 }))}><Icon.Pencil width={14} height={14} />Fix text</button>
+            <button className="btn btn--sm btn--ghost" aria-label="Clear selection" onClick={() => setSel(null)}><Icon.X width={14} height={14} /></button>
+          </div>}
+          </> : <>
           {(anims >= animCap || !!dropped.length) && <div className="dr-banner">
             <Icon.Info width={18} height={18} className="dr-banner__icon" />
             <div className="dr-banner__body">
