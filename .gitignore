@@ -26,4 +26,5 @@ frontend/e2e/.shots/
 .vite/
 .claude/*
 !.claude/skills/
+!.claude/agents/
 tmp/
