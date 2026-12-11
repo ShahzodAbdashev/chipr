@@ -129,5 +129,5 @@ button.dr-card__at:hover { color: var(--color-fg); }
 .dr-words .ef-line__text { user-select: none; cursor: text; }
 .dr-selbar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 8px 0 4px; padding: 8px 10px;
   border-radius: 10px; background: var(--color-bg-elevated); border: 1px solid var(--color-accent-border); }
-.dr-selbar__text { flex: 1; min-width: 0; font-size: 12px; line-height: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dr-selbar__text { flex-basis: 100%; font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
 .dr-captions { flex: 1; overflow: auto; padding: 12px 20px 16px; display: flex; flex-direction: column; }
