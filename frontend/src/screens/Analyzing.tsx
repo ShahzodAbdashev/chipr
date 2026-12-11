@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useStore } from '../store'
 import { API, getProject, projectPatch, retryProject, type StepEvent } from '../api'
 import { Icon, Logo } from '../ui'
+import { briefLine } from '../styles'
 import './Analyzing.css'
 
 type Status = 'waiting' | 'working' | 'done' | 'skipped' | 'failed'
@@ -177,6 +178,7 @@ export default function Analyzing() {
             <span className="eyebrow">Step 2 of 4 · agents at work</span>
             <h1>{isLive ? '6 steps are working on your video' : '6 AI agents are working on your video'}</h1>
             <p>Each one does one job · watch who is doing what, and what they found</p>
+            {briefLine(project.brief) && <p className="an-brief">{briefLine(project.brief)}</p>}
           </div>
           <div className="an-legend">
             <span><i aria-hidden="true" />Done</span>

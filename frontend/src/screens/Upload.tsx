@@ -3,9 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { defaultProject, uploadedProject, useStore } from '../store'
 import { uploadVideo } from '../api'
 import { Logo, Icon } from '../ui'
+import { FORMAT, STYLES } from '../styles'
 import './Upload.css'
-
-const PRESETS = ['Lesson', 'Talk', 'Screen recording', 'Short clip', 'Podcast']
 
 // small CSS-only pictures of the real screens (no images), hidden from screen readers
 const STEPS = [
@@ -35,7 +34,9 @@ export default function Upload() {
   const fileRef = useRef<HTMLInputElement>(null)
   const [drag, setDrag] = useState(false)
   const [goal, setGoal] = useState('')
-  const [preset, setPreset] = useState<string>()
+  const [style, setStyle] = useState<string>() // a STYLES id
+  const [peek, setPeek] = useState<string>() // the chip hovered or focused: its details show under the row
+  const shown = STYLES.find((s) => s.id === (peek ?? style))
 
   const [pct, setPct] = useState<number | null>(null)
   // a reload or link to an unknown project lands here with a notice
@@ -46,8 +47,8 @@ export default function Upload() {
     setError('')
     setPct(0)
     try {
-      const p = await uploadVideo(file, setPct)
-      resetProject(uploadedProject(file.name, p.id, { goal: goal.trim() || undefined, preset }))
+      const p = await uploadVideo(file, setPct, { style, goal: goal.trim() || undefined })
+      resetProject(uploadedProject(file.name, p.id, p.brief))
       navigate('/analyzing')
     } catch (e) {
       setError((e as Error).message)
@@ -101,7 +102,7 @@ export default function Upload() {
               onChange={(e) => { const f = e.target.files?.[0]; if (f) void send(f) }}
             />
             <input className="up-goal" aria-label="Goal (optional)" value={goal} onChange={(e) => setGoal(e.target.value)}
-              maxLength={140} placeholder="What is it for? e.g. a 60 s Reel (optional)" disabled={pct !== null} />
+              maxLength={200} placeholder="What is it for? e.g. a 60 s Reel (optional)" disabled={pct !== null} />
             <div className="up-drop" role="button" tabIndex={0} aria-label="Drag a video here or press Enter to choose a file"
               onKeyDown={onKey} onClick={choose}>
               <Icon.Upload width={18} height={18} />
@@ -114,20 +115,32 @@ export default function Upload() {
               <button className="up-plus" aria-label="Choose file" title="Choose file" disabled={pct !== null} onClick={choose}>
                 <span aria-hidden="true">+</span>
               </button>
-              <span className="up-mode">{preset ?? 'Any video'}</span>
+              <span className="up-mode">{STYLES.find((s) => s.id === style)?.label ?? 'Any video'}</span>
               <button className="up-send" aria-label="Upload video" title="Upload video" disabled={pct !== null} onClick={choose}>
                 <Icon.Send width={16} height={16} />
               </button>
             </div>
           </div>
 
-          <div className="up-chips" role="group" aria-label="What kind of video">
-            {PRESETS.map((p) => (
-              <button key={p} type="button" className="up-chip" aria-pressed={preset === p} disabled={pct !== null}
-                onClick={() => setPreset(preset === p ? undefined : p)}>{p}</button>
+          <div className="up-chips" role="group" aria-label="Edit style" onMouseLeave={() => setPeek(undefined)}>
+            {STYLES.map((s) => (
+              <button key={s.id} type="button" className="up-chip" aria-pressed={style === s.id} disabled={pct !== null}
+                aria-describedby={shown?.id === s.id ? 'up-style-card' : undefined}
+                onMouseEnter={() => setPeek(s.id)} onFocus={() => setPeek(s.id)} onBlur={() => setPeek(undefined)}
+                onClick={() => setStyle(style === s.id ? undefined : s.id)}>{s.label}</button>
             ))}
           </div>
-          <p className="up-note">Goal and type are kept with your project · not used by the AI yet</p>
+          {shown ? (
+            <div id="up-style-card" className="card up-style" aria-label={`${shown.label} style`} role="region">
+              <p className="up-style-about"><b>{shown.label}</b> · {shown.about}</p>
+              <div className="up-style-cols">
+                <div><span className="up-style-h">You bring</span><p>{shown.bring}</p></div>
+                <div><span className="up-style-h">What you get</span>
+                  <ul>{shown.gets.map((g) => <li key={g.text}>{g.text}</li>)}</ul></div>
+              </div>
+              <p className="up-note">{shown.format ? `Suggests ${FORMAT[shown.format]}` : 'The AI picks the format from your video'}</p>
+            </div>
+          ) : <p className="up-note">Pick a style and say what it is for · the AI edits with both</p>}
           <div className="up-ruler" aria-hidden="true" />
         </section>
 

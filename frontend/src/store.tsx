@@ -2,6 +2,7 @@
 // the mock "Lesson 04" shows only when there is no project at all.
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import type { Brief } from './styles'
 import { changeOp, decideOp, getProject, projectPatch, toEdit, type ApiOp, type OpChange, type RenderState, type Report } from './api'
 
 export type Decision = 'keep' | 'undo' | undefined
@@ -33,8 +34,7 @@ export interface Project {
   report?: Report
   draft?: RenderState
   size?: { width: number; height: number } // source video, from the backend
-  goal?: string   // one-line goal typed on Upload; kept here only, not sent to the backend or the AI yet (#90)
-  preset?: string // preset chip picked on Upload (Lesson, Talk, ...); same, not used by the AI yet
+  brief?: Brief   // edit style + goal picked on Upload, as the backend saved them (#100)
 }
 
 interface Store {
@@ -60,8 +60,8 @@ export const defaultProject: Project = {
 }
 
 /** A just-uploaded video: nothing of the previous project (edits, report, draft) is kept, even if analysis fails (#59). */
-export const uploadedProject = (fileName: string, projectId: string, brief: Pick<Project, 'goal' | 'preset'> = {}): Project => ({
-  fileName, title: fileName.replace(/\.[^.]+$/, ''), projectId, ...brief,
+export const uploadedProject = (fileName: string, projectId: string, brief?: Brief | null): Project => ({
+  fileName, title: fileName.replace(/\.[^.]+$/, ''), projectId, brief: brief ?? undefined,
   rawDuration: '00:00', draftDuration: '00:00', decisions: {}, version: 'd1', edits: [],
 })
 

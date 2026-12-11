@@ -1,5 +1,6 @@
 // Backend client. Base URL from VITE_API_URL, default local FastAPI.
 import type { Edit } from './store'
+import type { Brief } from './styles'
 import type { ApiTimeline } from './timeline'
 
 export const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
@@ -31,12 +32,12 @@ export interface Report {
 export interface ApiProject {
   id: string; filename: string; status: string; duration: number | null
   meta: { width: number; height: number } | null; ops: ApiOp[]
-  report: Report | null; renders: { draft?: RenderState; export?: RenderState; export_916?: RenderState } | null
+  report: Report | null; brief?: Brief | null; renders: { draft?: RenderState; export?: RenderState; export_916?: RenderState } | null
 }
 export interface StepEvent { step: string; status: 'working' | 'done' | 'skipped' | 'failed'; pct: number; message: string }
 
 // XHR instead of fetch: fetch has no upload progress.
-export function uploadVideo(file: File, onPct: (pct: number) => void): Promise<ApiProject> {
+export function uploadVideo(file: File, onPct: (pct: number) => void, brief: Brief = {}): Promise<ApiProject> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${API}/api/projects`)
@@ -47,6 +48,8 @@ export function uploadVideo(file: File, onPct: (pct: number) => void): Promise<A
     }
     xhr.onerror = () => reject(new Error('Cannot reach the server'))
     const body = new FormData()
+    if (brief.style) body.append('style', brief.style)
+    if (brief.goal) body.append('goal', brief.goal)
     body.append('file', file)
     xhr.send(body)
   })
@@ -225,6 +228,7 @@ export function projectPatch(p: ApiProject) {
     originalUrl: media(p.id, 'proxy.mp4'),
     previewUrl: draft?.version ? media(p.id, 'draft.mp4', draft.version) : media(p.id, 'proxy.mp4'),
     report: p.report ?? undefined,
+    brief: p.brief ?? undefined,
     draft,
     size: p.meta ?? undefined,
     version: 'd1',
