@@ -3,8 +3,9 @@
 import { Fragment, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Icon } from '../ui'
 import type { ApiOp, OpChange } from '../api'
-import { CAPTION_STYLE, captionStyle, changeBody, fields, fmtT, nudge, resetBody, wordEdits, type CaptionStyle } from '../edits'
+import { CAPTION_STYLE, LOOKS, captionStyle, changeBody, lookName, fields, fmtT, nudge, resetBody, wordEdits, type CaptionStyle } from '../edits'
 import { isAnim, type Line, type Word } from '../timeline'
+import { saveCaption } from '../styles'
 import './EditForms.css'
 
 const WHOLE = new Set(['voice', 'captions'])
@@ -150,40 +151,54 @@ export function CaptionLine({ line, onSeek, save, reject }: {
   )
 }
 
+/** The caption style as one line over the player, before "Update draft" puts it in the video */
+export function CaptionPreview({ st }: { st: CaptionStyle }) {
+  return (
+    <div className={`ef-preview ef-preview--player ef-preview--${st.position} ef-preview--${st.size} ef-preview--${st.highlight}`} role="img" aria-label="Caption preview">
+      <span className="ef-preview__tag" aria-hidden="true">Caption preview</span>
+      <span className="ef-preview__line">Bugun <span className="ef-preview__hl">REST API</span> yozamiz</span>
+    </div>
+  )
+}
+
 const STYLE_LABEL: Record<keyof CaptionStyle, string> = { highlight: 'Highlight', size: 'Size', position: 'Position' }
 const STYLE_NAME: Record<string, string> = {
   blue: 'Blue', yellow: 'Yellow', white: 'White', none: 'None', s: 'S', m: 'M', l: 'L', bottom: 'Bottom', lower: 'Lower third', top: 'Top',
 }
 
-/** Caption style (#81): highlight colour, size and position of the captions op, saved at once, with a preview line. */
+/** Caption style (#81): one-click looks (#102), then highlight colour, size and position of the captions op, saved at
+ * once. The style saved last also starts the next upload's captions. */
 export function CaptionStyleRow({ op, change }: { op: ApiOp; change: (c: OpChange) => Promise<unknown> }) {
   const st = captionStyle(op.params)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const keys = Object.keys(CAPTION_STYLE) as (keyof CaptionStyle)[]
-  const set = async (k: keyof CaptionStyle, v: string) => {
-    if (st[k] === v) return
-    const next = { ...st, [k]: v }
+  const look = lookName(st)
+  const apply = async (next: CaptionStyle) => {
+    if (keys.every((k) => st[k] === next[k])) return
     setBusy(true)
     setError('')
     // only what differs from the default: all defaults = {} = the AI's own look, not "edited"
-    try { await change({ params: Object.fromEntries(keys.filter((x) => next[x] !== CAPTION_STYLE[x][0]).map((x) => [x, next[x]])) }) }
-    catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+    try {
+      await change({ params: Object.fromEntries(keys.filter((x) => next[x] !== CAPTION_STYLE[x][0]).map((x) => [x, next[x]])) })
+      saveCaption(next)
+    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   return (
     <div className="ef-style" role="group" aria-label="Caption style">
+      <div role="group" aria-label="Caption look" className="ef-row ef-looks">
+        {LOOKS.map((l) => <button key={l.name} aria-pressed={look === l.name} disabled={busy} className={'btn btn--ghost btn--sm' + (look === l.name ? ' is-on' : '')}
+          onClick={() => apply(l.style)}>{l.name}</button>)}
+      </div>
       {keys.map((k) => (
         <div key={k} className="ef-row">
           <span className="ef-label ef-style__label">{STYLE_LABEL[k]}</span>
           <div role="group" aria-label={`Caption ${STYLE_LABEL[k].toLowerCase()}`} className="ef-row">
             {CAPTION_STYLE[k].map((v) => <button key={v} aria-pressed={st[k] === v} disabled={busy} className={'btn btn--ghost btn--sm' + (st[k] === v ? ' is-on' : '')}
-              onClick={() => set(k, v)}>{STYLE_NAME[v]}</button>)}
+              onClick={() => apply({ ...st, [k]: v })}>{STYLE_NAME[v]}</button>)}
           </div>
         </div>
       ))}
-      <div className={`ef-preview ef-preview--${st.position} ef-preview--${st.size} ef-preview--${st.highlight}`} aria-hidden="true">
-        <span className="ef-preview__line">Bugun <span className="ef-preview__hl">REST API</span> yozamiz</span>
-      </div>
       {error && <p role="alert" className="error ef-error">{error}</p>}
     </div>
   )

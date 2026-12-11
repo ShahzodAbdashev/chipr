@@ -6,8 +6,8 @@ import { editWords, getTimeline, mmss, projectPatch, rejectWordFix, span, startR
 import { useStore, type Edit, type Decision, type Project } from '../store'
 import { removes, rows, seekTo, suggestions, SURE, type Group } from '../review'
 import type { ApiTimeline } from '../timeline'
-import { CaptionLine, CaptionStyleRow, OpEdit, editable } from './EditForms'
-import { isEdited, suggestedEdits } from '../edits'
+import { CaptionLine, CaptionPreview, CaptionStyleRow, OpEdit, editable } from './EditForms'
+import { captionStyle, isEdited, suggestedEdits } from '../edits'
 import './Draft.css'
 
 const EXAMPLES = ['make the intro faster', 'remove that animation', 'add subtitles in English', 'use calmer music']
@@ -333,6 +333,7 @@ export default function Draft() {
             ) : (
               <div className="dr-frame__orig"><span>Original · no edits · {project.rawDuration}</span></div>
             )}
+            {tab === 'captions' && capOp && <CaptionPreview st={captionStyle(capOp.params)} />}
             <div role="group" aria-label="Compare" className="dr-seg">
               <button aria-pressed={!after} className={view === 'before' ? 'is-on' : ''} onClick={() => setView('before')}>Before</button>
               <button aria-pressed={after} className={after ? 'is-on' : ''} onClick={() => setView('after')}>After</button>

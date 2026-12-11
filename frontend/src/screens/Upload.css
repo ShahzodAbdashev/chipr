@@ -36,6 +36,18 @@
 .up-error { color: var(--color-danger); }
 
 .up-bar { display: flex; align-items: center; gap: 10px; }
+/* the caption style picked last (#102): a tiny sample, the new video starts in it */
+.up-cap { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--color-fg-muted); }
+.up-cap-label { color: var(--color-fg-subtle); }
+.up-cap-sample { padding: 1px 6px; border-radius: 6px; background: var(--color-surface-2); font-weight: 800; color: #fff; font-size: 12px; }
+.up-cap-sample--s { font-size: 10px; }
+.up-cap-sample--l { font-size: 14px; }
+.up-cap-sample--blue b { color: var(--color-accent); }
+.up-cap-sample--yellow b { color: #FFD645; }
+.up-cap-sample--white { color: #A0A0A0; }
+.up-cap-sample--white b { color: #fff; }
+.up-cap-reset { margin-left: auto; padding: 0; border: 0; background: none; color: var(--color-accent); font: inherit; font-weight: 600; cursor: pointer; }
+.up-cap-reset:hover { color: var(--color-accent-light); }
 .up-plus, .up-send { width: 30px; height: 30px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; border: 1px solid var(--color-border-strong); transition: background var(--dur-fast); }
 .up-plus { background: var(--color-surface-2); color: var(--color-fg); font-size: 18px; line-height: 1; }
 .up-plus:hover:not(:disabled) { background: var(--color-surface-3); }

@@ -50,6 +50,7 @@ export function uploadVideo(file: File, onPct: (pct: number) => void, brief: Bri
     const body = new FormData()
     if (brief.style) body.append('style', brief.style)
     if (brief.goal) body.append('goal', brief.goal)
+    if (brief.caption) body.append('caption', JSON.stringify(brief.caption))
     body.append('file', file)
     xhr.send(body)
   })

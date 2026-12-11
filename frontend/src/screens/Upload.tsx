@@ -3,7 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { defaultProject, uploadedProject, useStore } from '../store'
 import { uploadVideo } from '../api'
 import { Logo, Icon } from '../ui'
-import { FORMAT, STYLES } from '../styles'
+import { FORMAT, STYLES, saveCaption, savedCaption } from '../styles'
+import { lookName } from '../edits'
 import './Upload.css'
 
 // small CSS-only pictures of the real screens (no images), hidden from screen readers
@@ -37,6 +38,7 @@ export default function Upload() {
   const [style, setStyle] = useState<string>() // a STYLES id
   const [peek, setPeek] = useState<string>() // the chip hovered or focused: its details show under the row
   const shown = STYLES.find((s) => s.id === (peek ?? style))
+  const [caption, setCaption] = useState(savedCaption) // picked on an earlier video, the new one starts in it (#102)
 
   const [pct, setPct] = useState<number | null>(null)
   // a reload or link to an unknown project lands here with a notice
@@ -47,7 +49,7 @@ export default function Upload() {
     setError('')
     setPct(0)
     try {
-      const p = await uploadVideo(file, setPct, { style, goal: goal.trim() || undefined })
+      const p = await uploadVideo(file, setPct, { style, goal: goal.trim() || undefined, caption: caption ?? undefined })
       resetProject(uploadedProject(file.name, p.id, p.brief))
       navigate('/analyzing')
     } catch (e) {
@@ -111,6 +113,13 @@ export default function Upload() {
             </div>
             {pct !== null && <div className="up-status" aria-live="polite">Uploading… {pct}%</div>}
             {error && <div className="up-status up-error" role="alert">{error}</div>}
+            {caption && <div className="up-cap" role="group" aria-label="Your caption style">
+              <span className="up-cap-label">Your caption style</span>
+              <span className={`up-cap-sample up-cap-sample--${caption.size} up-cap-sample--${caption.highlight}`} aria-hidden="true">Aa <b>REST</b></span>
+              <span>{lookName(caption) ?? `${caption.highlight} · ${caption.size.toUpperCase()} · ${caption.position}`}</span>
+              <button type="button" className="up-cap-reset" disabled={pct !== null}
+                onClick={() => { saveCaption(null); setCaption(null) }}>Reset</button>
+            </div>}
             <div className="up-bar">
               <button className="up-plus" aria-label="Choose file" title="Choose file" disabled={pct !== null} onClick={choose}>
                 <span aria-hidden="true">+</span>

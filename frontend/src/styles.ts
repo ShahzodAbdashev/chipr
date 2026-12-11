@@ -1,6 +1,19 @@
 // Edit styles picked on Upload (#100). ids and formats match backend planner.STYLES; every "What you get" item names
 // a step the pipeline really runs: `proof` is a [file in backend/app/services, text in it] pair, styles.test.ts checks it.
-export interface Brief { style?: string; goal?: string }
+import { captionStyle, type CaptionStyle } from './edits'
+
+export interface Brief { style?: string; goal?: string; caption?: CaptionStyle }
+
+// The caption style picked last, on any video: the next upload's captions start in it (#102, chipr's small brand kit)
+const CAPTION_KEY = 'chipr.captionStyle'
+export function savedCaption(): CaptionStyle | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(CAPTION_KEY) ?? 'null')
+    return v && typeof v === 'object' ? captionStyle(v) : null
+  } catch { return null }
+}
+export const saveCaption = (st: CaptionStyle | null) =>
+  st ? localStorage.setItem(CAPTION_KEY, JSON.stringify(st)) : localStorage.removeItem(CAPTION_KEY)
 type Get = { text: string; proof: [string, string] }
 
 const PAUSES: Get = { text: 'Long pauses and filler words cut', proof: ['rules.py', 'def plan_rule_cuts'] }

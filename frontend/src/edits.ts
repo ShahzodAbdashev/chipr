@@ -94,3 +94,11 @@ export function captionStyle(params: Params): CaptionStyle {
     ((CAPTION_STYLE[k] as readonly string[]).includes(params[k] as string) ? params[k] : CAPTION_STYLE[k][0]) as CaptionStyle[K]
   return { highlight: pick('highlight'), size: pick('size'), position: pick('position') }
 }
+/** One-click caption looks (#102) */
+export const LOOKS: { name: string; style: CaptionStyle }[] = [
+  { name: 'Clean', style: { highlight: 'none', size: 'm', position: 'bottom' } },
+  { name: 'Bold highlight', style: { highlight: 'yellow', size: 'l', position: 'bottom' } },
+  { name: 'Small low', style: { highlight: 'white', size: 's', position: 'bottom' } },
+]
+export const lookName = (st: CaptionStyle) =>
+  LOOKS.find((l) => (Object.keys(st) as (keyof CaptionStyle)[]).every((k) => l.style[k] === st[k]))?.name

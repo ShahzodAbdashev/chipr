@@ -39,3 +39,8 @@
 .ef-preview--yellow .ef-preview__hl { color: #FFD645; }
 .ef-preview--white .ef-preview__line { color: #A0A0A0; }
 .ef-preview--white .ef-preview__hl { color: #fff; }
+/* over the Draft player (#102): the look before "Update draft" burns it in */
+.ef-preview--player { position: absolute; inset: 0; max-width: none; aspect-ratio: auto; border-radius: 0; background: none; pointer-events: none; }
+.ef-preview__tag { position: absolute; left: 12px; top: 12px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  color: #fff; background: rgba(0, 0, 0, .6); }
+.ef-looks { padding-bottom: 4px; }
