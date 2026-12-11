@@ -1,17 +1,6 @@
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-
-// 8 s test lesson: silence, tone ("speech"), a 1.5 s pause, tone, silence; the picture is dark from 4 s.
-// No transcript: rule cuts + render only.
-function makeLesson(): string {
-  mkdirSync('e2e/.tmp', { recursive: true })
-  const out = 'e2e/.tmp/lesson.mp4'
-  const tone = 'if(between(t\\,1.5\\,3.5)+between(t\\,5\\,7)\\,0.4*sin(2*PI*330*t)\\,0)'
-  execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25:duration=8',
-    '-f', 'lavfi', '-i', `aevalsrc=${tone}:s=48000:d=8`, '-vf', "eq=brightness=-0.6:enable='gte(t,4)'", '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', out])
-  return out
-}
+import { makeLesson } from './lesson'
 
 test('upload → analyze → review → update draft → report → export', async ({ page }) => {
   await page.goto('/')
@@ -138,12 +127,14 @@ test('upload → analyze → review → update draft → report → export', asy
   await expect.poll(() => pro.evaluate((v: HTMLVideoElement) => v.duration), { timeout: 30_000 }).toBeLessThan(draft1 + 0.2)
   await expect(proUpdate).toBeDisabled()
 
-  // Export: real full-quality render, downloadable
+  // Export (#94): format cards, real full-quality render, downloadable
   await page.getByRole('link', { name: 'Export' }).click()
-  await expect(page.getByRole('button', { name: /^YouTube/ })).toContainText('640×360') // the real output size (#14)
-  await expect(page.getByLabel('Draft preview')).toHaveAttribute('src', /draft\.mp4\?v=3#t=1$/) // a real frame (#61)
-  await page.getByRole('button', { name: /Export for YouTube/ }).click()
-  const download = page.getByRole('link', { name: 'Download' })
+  const wide = page.getByRole('region', { name: 'YouTube · 16:9' })
+  await expect(wide).toContainText('640×360') // the real output size (#14)
+  await expect(page.getByText('Recommended')).toHaveCount(0) // no AI step in e2e: no format advice, no card marked
+  await expect(page.getByLabel('YouTube · 16:9 preview')).toHaveAttribute('src', /draft\.mp4\?v=3#t=1$/) // a real frame (#61)
+  await wide.getByRole('button', { name: 'Export 16:9' }).click()
+  const download = wide.getByRole('link', { name: 'Download' })
   await expect(download).toHaveAttribute('href', /export\.mp4\?v=1&dl=lesson$/, { timeout: 120_000 })
   const res = await page.request.get((await download.getAttribute('href'))!)
   expect(res.status()).toBe(200)
@@ -151,12 +142,13 @@ test('upload → analyze → review → update draft → report → export', asy
   expect((await res.body()).length).toBeGreaterThan(10_000)
   await page.screenshot({ path: 'e2e/.shots/export.png' })
 
-  // Draft's "Make Reels version" opens Export with 9:16 picked (#13)
+  // Draft's "Make Reels version" opens Export on the 9:16 card (#13)
   await page.getByRole('link', { name: 'Back to draft' }).click()
   await page.getByRole('link', { name: 'Make Reels version' }).click()
-  await expect(page.getByRole('button', { name: /^Reels \/ Shorts/ })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByRole('button', { name: /^Reels \/ Shorts/ })).toContainText('202×360')
-  await expect(page.getByRole('button', { name: /Export for Reels/ })).toBeEnabled()
+  const tall = page.getByRole('region', { name: 'Reels / Shorts · 9:16' })
+  await expect(tall).toContainText('202×360')
+  await expect(tall.getByRole('button', { name: 'Export 9:16' })).toBeFocused()
+  await expect(wide.getByRole('link', { name: 'Download' })).toBeVisible() // the 16:9 export made before is still there
 
   // Delete my video (#43): inline confirm, then the files are gone and the link no longer opens the project
   const projectUrl = page.url().replace('/export', '/draft')
