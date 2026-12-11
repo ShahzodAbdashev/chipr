@@ -50,6 +50,13 @@ class OpUpdate(BaseModel):
     params: dict | None = None
 
 
+class OpCreate(BaseModel):
+    """A user's own edit: cut transcript words from_word..to_word (both included)."""
+    kind: Literal["cut"]
+    from_word: int
+    to_word: int
+
+
 class WordEdit(BaseModel):
     i: int
     w: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)]  # "" hides the word in captions

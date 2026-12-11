@@ -185,3 +185,46 @@ async def test_caption_style_reset_hidden_words_and_draft_ass(client, sample_vid
     assert [w["i"] for w in ln["words"]] == sorted(w["i"] for w in ln["words"])
     await client.patch(f"{url}/words", json={"edits": [{"i": 3, "w": "o'zim"}]})
     assert "hidden" not in said((await client.get(f"{url}/timeline")).json()["lines"])[3]
+
+
+async def test_user_cut_of_transcript_words(client, sample_video, monkeypatch):
+    """#101: the Transcript tab's Cut: one kept user op on word edges, logged, undoable; bad ranges refused."""
+    from sqlalchemy import select, update
+
+    from app.db import DecisionLog, Project
+
+    pid, p, d = await _ready(client, sample_video, monkeypatch, lambda: {"fixes": []})
+    url = f"/api/projects/{pid}"
+    before = (await client.get(f"{url}/timeline")).json()["duration"]
+    r = await client.post(f"{url}/ops", json={"kind": "cut", "from_word": 2, "to_word": 4})
+    assert r.status_code == 201, r.text
+    o = r.json()
+    assert (o["agent"], o["kind"], o["start"], o["end"], o["mode"], o["decision"], o["why"], o["confidence"]) == \
+        ("user", "cut", 2.5, 3.2, "auto", "keep", "You cut this", 1.0)
+    assert o["params"] == {"text": "bugun o'zim Westminster'di"}
+    assert o["op_id"] not in {x["op_id"] for x in p["ops"]} and not o["op_id"].startswith("op")
+    tl = (await client.get(f"{url}/timeline")).json()
+    assert abs(before - tl["duration"] - 0.7) < 0.1
+    assert not {2, 3, 4} & set(said(tl["lines"]))
+    async with client.app.state.sessionmaker() as s:
+        row = (await s.execute(select(DecisionLog).where(DecisionLog.project_id == pid, DecisionLog.op_id == o["op_id"])))\
+            .scalar_one()
+    assert (row.kind, row.decision, row.mode, row.signals["rule"], row.signals["from_word"]) == ("cut", "add", "auto", "user", 2)
+
+    assert (await client.patch(f"{url}/ops/{o['op_id']}", json={"decision": "undo"})).json()["decision"] == "undo"
+    assert abs((await client.get(f"{url}/timeline")).json()["duration"] - before) < 0.01
+    # a changed range that starts exactly on a word's start and ends inside it: the whole word (was a 500)
+    o = (await client.patch(f"{url}/ops/{o['op_id']}", json={"start": 2.75, "end": 2.8})).json()
+    assert (o["start"], o["end"], o["decision"]) == (2.75, 2.95, "keep")
+    # the same from the API: a range of one word starting on its edge
+    assert (await client.post(f"{url}/ops", json={"kind": "cut", "from_word": 3, "to_word": 3})).json()["start"] == 2.75
+
+    for bad in ({"kind": "cut", "from_word": 4, "to_word": 2}, {"kind": "cut", "from_word": 0, "to_word": 7},
+                {"kind": "cut", "from_word": -1, "to_word": 1}, {"kind": "speed", "from_word": 0, "to_word": 1},
+                {"kind": "cut", "from_word": 0}):
+        assert (await client.post(f"{url}/ops", json=bad)).status_code == 422, bad
+    assert (await client.post(f"/api/projects/{'0' * 32}/ops", json={"kind": "cut", "from_word": 0, "to_word": 1})).status_code == 404
+    async with client.app.state.sessionmaker() as s:
+        await s.execute(update(Project).where(Project.id == pid).values(status="processing"))
+        await s.commit()
+    assert (await client.post(f"{url}/ops", json={"kind": "cut", "from_word": 0, "to_word": 1})).status_code == 409

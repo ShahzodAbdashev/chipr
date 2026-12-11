@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import repo
 from app.config import Settings
 from app.db import DecisionLog, EditOp, Project, get_session
-from app.schemas import OpRead, OpUpdate, ProjectRead, ProjectSummary, WordReject, WordsUpdate
+from app.schemas import OpCreate, OpRead, OpUpdate, ProjectRead, ProjectSummary, WordReject, WordsUpdate
 from app.services import media, overlays, pipeline, timeline
 
 
@@ -194,6 +194,31 @@ async def retry(project_id: str, request: Request, bg: BackgroundTasks, s: Sessi
     return p
 
 
+@router.post("/{project_id}/ops", response_model=OpRead, status_code=201)
+async def add_op(project_id: str, body: OpCreate, s: Session, cfg: Cfg) -> EditOp:
+    """The user's own cut of transcript words, from the first word's start to the last word's end. Kept at once."""
+    p = await s.get(Project, project_id)
+    if p is None:
+        raise HTTPException(404, "Project not found")
+    if p.status != "ready":
+        raise HTTPException(409, "The video is still being analyzed")
+    words = pipeline.transcript_words(pipeline.project_dir(cfg, project_id))
+    if not 0 <= body.from_word <= body.to_word < len(words):
+        raise HTTPException(422, f"Pick words from 0 to {len(words) - 1}, the first one before the last")
+    a, b = words[body.from_word], words[body.to_word]
+    text = " ".join(w["w"] for w in words[body.from_word:body.to_word + 1])
+    signals = {"rule": "user", "from_word": body.from_word, "to_word": body.to_word, "text": text}
+    op = EditOp(project_id=project_id, op_id=f"u{uuid.uuid4().hex[:12]}", agent="user", kind="cut",  # pipeline ids: op1..opN
+                start=round(a["start"], 3), end=round(b["end"], 3), params={"text": text}, why="You cut this",
+                confidence=1.0, mode="auto", decision="keep", signals=signals)
+    s.add(op)
+    s.add(DecisionLog(project_id=project_id, op_id=op.op_id, kind="cut", mode="auto", confidence=1.0,
+                      decision="add", signals=signals))
+    await s.execute(update(Project).where(Project.id == project_id).values(last_activity_at=func.now()))  # retention
+    await s.commit()
+    return op
+
+
 @router.patch("/{project_id}/ops/{op_id}", response_model=OpRead)
 async def decide(project_id: str, op_id: str, body: OpUpdate, s: Session, cfg: Cfg):
     """Keep/undo an edit, or change it (start/end in source seconds, template params): a changed edit is kept."""
@@ -246,7 +271,7 @@ def _new_range(op: EditOp, body: OpUpdate, duration: float, words: list[dict]) -
     if op.kind == "cut" or op.signals.get("rule") in ("pause", "filler", "filler_word", "event", "motion"):
         a, b = _snap(start, words), _snap(end, words)
         if a >= b:  # both inside one word: cut the whole word
-            a, b = next((w["start"], w["end"]) for w in words if w["start"] < start < w["end"])
+            a, b = next((w["start"], w["end"]) for w in words if w["start"] <= start < w["end"])
         start, end = a, b
     if op.kind in overlays.TEMPLATES:  # clamped, not refused: an animation's length stays in its template's limits
         t = overlays.TEMPLATES[op.kind]
