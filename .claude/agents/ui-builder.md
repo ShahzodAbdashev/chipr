@@ -16,7 +16,8 @@ You build one task from the chipr board. You are given the issue number and the 
    the visible behavior was meant to change, and say so in the PR.
 4. Run `scripts/check.sh --e2e` with your own ports: `E2E_WEB_PORT=<w> E2E_API_PORT=<a> CHIPR_TEST_DB=chipr_e2e_<n>`.
    Exit code 0 or keep fixing. Fix root causes; never skip or weaken a test.
-5. Commit (message ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`), push, `gh pr create` with
+5. Commit and push after each working step, not only at the end: the session running you can be killed, and only
+   pushed commits survive. Then commit (message ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`), push, `gh pr create` with
    `Closes #<n>`, what changed, how it was tested, and the body ending `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
    Never push to main, never merge.
 6. Reply with: branch, PR URL, worktree path, check result. If blocked (needs a decision, a key, a missing API), stop
