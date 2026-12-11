@@ -27,3 +27,4 @@ frontend/e2e/.shots/
 .claude/*
 !.claude/skills/
 tmp/
+*.tsbuildinfo
