@@ -109,8 +109,8 @@ test('edit a cut range, an animation text and caption words; reset to AI; #52 mi
   await expect(title).toContainText('Kept')
   await page.screenshot({ path: 'e2e/.shots/edit-op.png' })
 
-  // Captions tab: fix "bugn", hide nothing else; only the changed word is sent; the list shows the fix
-  await page.getByRole('tab', { name: 'Captions' }).click()
+  // Transcript tab (was Captions, renamed in #101): fix "bugn", hide nothing else; only the changed word is sent; the list shows the fix
+  await page.getByRole('tab', { name: 'Transcript' }).click()
   const line = page.locator('.ef-line', { hasText: 'Salom bugn' })
   await line.getByRole('button', { name: /^Edit caption/ }).click()
   await line.getByLabel('Word 2: bugn').fill('bugun')

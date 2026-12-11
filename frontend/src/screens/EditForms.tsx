@@ -1,6 +1,6 @@
 // Inline editors shared by the Draft review list and the Pro editor: change an AI op (range, animation text) and fix
 // the words of a caption line. Enter saves, Esc cancels, focus goes back to the Edit button.
-import { Fragment, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Icon } from '../ui'
 import type { ApiOp, OpChange } from '../api'
 import { CAPTION_STYLE, captionStyle, changeBody, fields, fmtT, nudge, resetBody, wordEdits, type CaptionStyle } from '../edits'
@@ -86,9 +86,10 @@ function OpForm({ op, busy, error, onSave, onError, onCancel, onPlay }: {
 /** One caption line: time (seeks the draft), its words, and an editor with one input per word (empty hides it).
  *  An AI caption fix (#80) is a highlighted word: click -> "AI suggests X · why", Accept / Reject. A hidden word is
  *  struck through: click brings it back (#79). */
-export function CaptionLine({ line, onSeek, save, reject }: {
+// selected / fix: the Transcript tab's word selection (#101); fix.n changes = open the form at word fix.i
+export function CaptionLine({ line, onSeek, save, reject, selected, fix }: {
   line: Line; onSeek?: (draftT: number) => void; save: (edits: { i: number; w: string }[]) => Promise<unknown>
-  reject?: (i: number) => Promise<unknown>
+  reject?: (i: number) => Promise<unknown>; selected?: (i: number) => boolean; fix?: { i: number; n: number }
 }) {
   const [values, setValues] = useState<string[] | null>(null)
   const [ask, setAsk] = useState<Word | null>(null)
@@ -97,6 +98,7 @@ export function CaptionLine({ line, onSeek, save, reject }: {
   const btn = useRef<HTMLButtonElement>(null)
   const words = line.words
   const close = () => { setValues(null); setError(''); btn.current?.focus() }
+  useEffect(() => { if (fix && words) setValues(words.map((w) => (w.hidden ? '' : w.w))) }, [fix?.n])
   const run = async (f: () => Promise<unknown>, done: () => void) => {
     setBusy(true)
     setError('')
@@ -120,7 +122,7 @@ export function CaptionLine({ line, onSeek, save, reject }: {
       <div className="ef-row">
         {onSeek ? <button className="mono dr-at ef-at" aria-label={`Play captions from ${fmtT(line.start)}`} onClick={() => onSeek(line.start)}>{fmtT(line.start)}</button>
           : <span className="mono ef-at">{fmtT(line.start)}</span>}
-        <span className="ef-line__text">{words ? words.map((w, k) => <Fragment key={w.i}>{k ? ' ' : ''}{word(w)}</Fragment>) : text}</span>
+        <span className="ef-line__text">{words ? words.map((w, k) => <Fragment key={w.i}>{k ? ' ' : ''}<span data-i={w.i} className={selected?.(w.i) ? 'ef-sel' : undefined}>{word(w)}</span></Fragment>) : text}</span>
         {words && <button ref={btn} aria-expanded={!!values} aria-label={`Edit caption: ${text}`} className="btn btn--ghost btn--sm"
           onClick={() => (values ? close() : setValues(words.map((w) => (w.hidden ? '' : w.w))))}><Icon.Pencil width={14} height={14} />Edit</button>}
       </div>
@@ -134,7 +136,7 @@ export function CaptionLine({ line, onSeek, save, reject }: {
         <div className="ef-words">
           {values.map((v, k) => (
             <input key={words![k].i} aria-label={`Word ${k + 1}${words![k].hidden ? ' (hidden)' : ''}: ${words![k].w}`}
-              placeholder={words![k].hidden ? words![k].w : undefined} className="input ef-input ef-word" value={v}
+              autoFocus={words![k].i === fix?.i} placeholder={words![k].hidden ? words![k].w : undefined} className="input ef-input ef-word" value={v}
               size={Math.max(2, v.length || (words![k].hidden ? words![k].w.length : 0))}
               onChange={(e) => setValues((all) => all!.map((x, j) => (j === k ? e.target.value : x)))} />
           ))}

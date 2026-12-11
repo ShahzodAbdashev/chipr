@@ -1,6 +1,6 @@
 # Captions
 
-The Draft screen's `Captions` tab (real projects) lists the caption lines of the draft: time (draft time) and words.
+The Draft screen's `Transcript` tab (real projects; named `Captions` before #101) lists the caption lines of the draft: time (draft time) and words.
 The user fixes a wrong word without retyping the line, so word timing stays exact.
 
 ## Sub-features
@@ -20,6 +20,9 @@ The user fixes a wrong word without retyping the line, so word timing stays exac
   non-default values; all defaults = `{}` = not edited); the draft is stale until `Update draft`.
 - `captions-hidden` (#79) A hidden word stays in its line, struck through (`Bring back hidden word: <word>`), and its
   editor box starts empty with the word as placeholder.
+- `transcript-cut` (#101) Select words (mouse drag, click + Shift+click, Shift+arrows, or tap first then last on touch):
+  toolbar `Selected words` below the list shows `N words · '…'` with `Cut` / `Fix text`. Cut = `POST /ops` (agent
+  `user`, kept), card `You cut: '…'` in Edits; the words leave the transcript (not struck through).
 - `captions-pro` In the Pro editor, a clip on the `Captions` track shows the same line editor in Properties
   (`Selected caption line`).
 
@@ -27,9 +30,9 @@ The user fixes a wrong word without retyping the line, so word timing stays exac
 
 Preconditions: a project with a transcript (seed lesson).
 
-- **Fix a word (feature `captions`).** `Captions` tab → first line `Edit caption` → first box → a new word → Enter;
+- **Fix a word (feature `captions`).** `Transcript` tab → first line `Edit caption` → first box → a new word → Enter;
   the line shows it. `Update draft` → `draft.srt` (`/media/draft.srt`) contains the new word.
-- **Accept an AI fix (feature `captions`).** `Captions` tab → first `AI suggests …` word → `Accept`; the highlight goes, a
+- **Accept an AI fix (feature `captions`).** `Transcript` tab → first `AI suggests …` word → `Accept`; the highlight goes, a
   `word_fix` / `accept` row is in `decision_log`; `Update draft` → `draft.srt` has the suggested word. Needs AI; the
   seed lesson may have no mistakes: the user seed video (`video5429263700697591292.mp4`) gets "Westminster'da".
 - **Highlight colour (feature `captions`).** `Caption highlight` → `Yellow`; the captions op has `highlight: yellow`;

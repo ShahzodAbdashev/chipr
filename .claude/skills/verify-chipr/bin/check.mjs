@@ -364,7 +364,7 @@ async function userEdits(page) {
     return `${anim.kind} ${anim.op_id} params have "${text}"; ${ass ? 'in the draft ASS' : dropped ? `left out of the render: ${dropped.why}` : 'not found in an ASS file'}`
   })
   await check(K, 'captions: fix a caption word -> draft.srt has the fixed word after Update draft', null, async () => {
-    await page.getByRole('tab', { name: 'Captions' }).click()
+    await page.getByRole('tab', { name: 'Transcript' }).click()
     const line = page.locator('.ef-line').filter({ has: page.getByRole('button', { name: /^Edit caption/ }) }).first()
     if (!(await line.count())) throw blocked('no caption lines with words (no transcript?)')
     await line.getByRole('button', { name: /^Edit caption/ }).click()
@@ -381,7 +381,7 @@ async function userEdits(page) {
     return `"${was}" -> "${fixed}" in draft.srt`
   })
   await check(K, 'captions: accept an AI caption fix -> draft.srt has it after Update draft; decision_log word_fix', null, async () => {
-    await page.getByRole('tab', { name: 'Captions' }).click()
+    await page.getByRole('tab', { name: 'Transcript' }).click()
     const sug = page.getByRole('button', { name: /^AI suggests / }).first()
     if (!(await sug.count())) throw (LLM ? blocked('the AI found no caption mistakes in this video (try the user seed video)') : blocked('needs AI (launched --no-ai)'))
     const [, want, was] = (await sug.getAttribute('aria-label')).match(/^AI suggests (.+) for (.+)$/)
@@ -397,7 +397,7 @@ async function userEdits(page) {
     return `"${was}" -> "${want}" in draft.srt; word_fix rows ${before} -> ${sql("select count(*) from decision_log where kind = 'word_fix'")}`
   })
   await check(K, 'captions: highlight Yellow -> draft.ass has the yellow colour after Update draft', null, async () => {
-    await page.getByRole('tab', { name: 'Captions' }).click()
+    await page.getByRole('tab', { name: 'Transcript' }).click()
     const yellow = page.getByRole('group', { name: 'Caption highlight' }).getByRole('button', { name: 'Yellow' })
     if (!(await yellow.count())) throw blocked('no caption style row (no captions op?)')
     await yellow.click()
