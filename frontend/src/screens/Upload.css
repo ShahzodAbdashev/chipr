@@ -50,6 +50,14 @@
 .up-chip:hover:not(:disabled) { background: #1e2127; color: var(--color-fg); }
 .up-chip[aria-pressed="true"] { background: var(--color-surface-3); border-color: var(--color-fg-subtle); color: var(--color-fg); }
 .up-note { margin: 0; font-size: 12px; color: var(--color-fg-subtle); }
+/* style details: the hovered, focused or picked chip (#100) */
+.up-style { width: 100%; max-width: 560px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; text-align: left; font-size: 13px; color: var(--color-fg-muted); }
+.up-style p { margin: 0; }
+.up-style-about b { color: var(--color-fg); }
+.up-style-cols { display: grid; grid-template-columns: 1fr 1.4fr; gap: 16px; }
+.up-style-h { display: block; margin-bottom: 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-fg-subtle); }
+.up-style ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }
+@media (max-width: 600px) { .up-style-cols { grid-template-columns: 1fr; gap: 10px; } }
 
 /* floating previews: CSS-only mocks of chipr's screens, tilted, hidden on narrow screens */
 .up-floats { position: absolute; inset: 0; pointer-events: none; }

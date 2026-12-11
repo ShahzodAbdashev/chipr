@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Logo, Icon } from '../ui'
+import { briefLine, type Brief } from '../styles'
 import { editWords, getTimeline, mmss, projectPatch, rejectWordFix, span, startRender, waitRender, type OpChange, type Report } from '../api'
 import { useStore, type Edit, type Decision, type Project } from '../store'
 import { removes, rows, seekTo, suggestions, SURE, type Group } from '../review'
@@ -89,12 +90,13 @@ function At({ t, end, onSeek }: { t: number; end?: number | null; onSeek: (t: nu
   return <button className="mono dr-at" title="Play the original here" onClick={() => onSeek(t)}>{span(t, end)}</button>
 }
 
-function ReportPanel({ r, onSeek }: { r?: Report; onSeek: (t: number) => void }) {
+function ReportPanel({ r, brief, onSeek }: { r?: Report; brief?: Brief; onSeek: (t: number) => void }) {
   if (!r) return <p className="dr-hint dr-report__empty">No report yet. It needs a transcript and the AI step.</p>
   const q = r.quality
   const len = r.length
   return (
     <div className="dr-report">
+      {briefLine(brief) && <p className="dr-hint">{briefLine(brief)}</p>}
       {!!r.degraded?.length && <p role="alert" className="error">Failed: {r.degraded.join(', ')}. This draft has only the basic cuts. Upload again later for the full edit.</p>}
       {q && <section><span className="dr-label">Quality · {q.overall}/100</span>
         {q.audio && <p className="dr-hint">Sound {q.audio.score}/100 · {q.audio.issues.join(', ') || 'clean'}</p>}
@@ -401,7 +403,7 @@ export default function Draft() {
             </div>}
           </div>
           <div id="dr-panel" className="dr-panel" role={live ? 'tabpanel' : undefined} aria-labelledby={live ? `dr-tab-${tab}` : undefined}>
-          {tab === 'report' ? <ReportPanel r={project.report} onSeek={seek} /> : tab === 'captions' ? <div className="dr-captions">
+          {tab === 'report' ? <ReportPanel r={project.report} brief={project.brief} onSeek={seek} /> : tab === 'captions' ? <div className="dr-captions">
             {!tl ? <p className="dr-hint">Loading the captions…</p> : !tl.lines.length ? <p className="dr-hint">No captions · the video has no transcript</p> : <>
               {capOp && <CaptionStyleRow op={capOp} change={(c) => change(capOp.op_id, c)} />}
               <p className="dr-hint">Fix a wrong word: Edit, change it, Save. Then Update draft. Times are in the draft.</p>

@@ -19,6 +19,7 @@ class Project(Base):
     duration: Mapped[float | None] = mapped_column(Float)
     meta: Mapped[dict | None] = mapped_column(JSON)
     report: Mapped[dict | None] = mapped_column(JSON)
+    brief: Mapped[dict | None] = mapped_column(JSON)  # {"style", "goal"} chosen on upload, never set by the pipeline (#100)
     renders: Mapped[dict | None] = mapped_column(JSON)  # {"draft": {state, version, duration}, "export": {...}}
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # retention counts from here: set on every change of this row (renders, pipeline), and by keep/undo (#65)

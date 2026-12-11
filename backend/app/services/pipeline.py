@@ -332,10 +332,10 @@ async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], s
                     degraded.append("AI caption check")
                 await emit("animation", "working", 40, "AI: picking moments to explain visually, writing the report")
                 try:
-                    ans = await llm.ask_json(planner.enhance_prompt(words, cuts, notes, dur), settings,
+                    ans = await llm.ask_json(planner.enhance_prompt(words, cuts, notes, dur, p.brief), settings,
                                              usage=spend["enhance"])
                     anims = planner.enhance_ops(ans, words, cuts, dur)
-                    ai_report = planner.report(ans, words)
+                    ai_report = planner.report(ans, words, p.brief)
                     cuts += anims
                     await emit("animation", "done", 100, f"{len(anims)} animations suggested")
                 except Exception as e:  # AI is a bonus: the draft still renders

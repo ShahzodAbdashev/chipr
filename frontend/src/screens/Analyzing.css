@@ -11,6 +11,7 @@
 .an-title { display: flex; flex-direction: column; gap: 8px; max-width: 760px; }
 .an-title h1 { margin: 0; font-weight: 800; font-size: 40px; line-height: 46px; letter-spacing: -0.02em; }
 .an-title p { margin: 0; font-size: 16px; line-height: 24px; color: var(--color-fg-muted); }
+.an-title .an-brief { font-size: 14px; color: var(--color-accent-light); overflow-wrap: anywhere; }
 .an-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13px; color: var(--color-fg-muted); }
 .an-legend span { display: inline-flex; align-items: center; gap: 8px; }
 .an-legend i { width: 20px; height: 0; border-top: 2px solid var(--color-success); }
