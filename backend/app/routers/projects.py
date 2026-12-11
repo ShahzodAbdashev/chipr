@@ -22,7 +22,7 @@ from app import repo
 from app.config import Settings
 from app.db import DecisionLog, EditOp, Project, get_session
 from app.schemas import OpRead, OpUpdate, ProjectRead, WordReject, WordsUpdate
-from app.services import media, overlays, pipeline, timeline
+from app.services import media, overlays, pipeline, planner, timeline
 
 
 def valid_project_id(request: Request) -> None:
@@ -57,10 +57,14 @@ def _gb(n: int) -> str:
 NO_FILE = "Send the video as the form field 'file'"
 
 
-async def _receive(request: Request, dst: Path, limit: int, too_big: str) -> tuple[str, str]:
+TEXT_FIELDS = ("style", "goal")  # small form fields kept next to the file (#100); any other part is dropped
+TEXT_MAX = 2048  # bytes per text field: far above a 200-char goal, so too long is a 422 below, never memory
+
+
+async def _receive(request: Request, dst: Path, limit: int, too_big: str) -> tuple[str, str, dict[str, bytes]]:
     """Stream the multipart body straight into dst, written once (no spooled temp copy, #66). Only the first part
-    named "file" with a file name is kept; other parts are read and dropped, never held in memory.
-    Returns the file's name and content type."""
+    named "file" with a file name is kept, plus the small TEXT_FIELDS; other parts are read and dropped.
+    Returns the file's name, its content type and the text fields."""
     ctype, opts = parse_options_header(request.headers.get("content-type"))
     if ctype != b"multipart/form-data" or not opts.get(b"boundary"):
         raise HTTPException(422, NO_FILE)
@@ -68,6 +72,8 @@ async def _receive(request: Request, dst: Path, limit: int, too_big: str) -> tup
     headers: dict[bytes, bytes] = {}
     part: dict[str, str] = {}  # the "file" part, once its headers are read
     writing = False
+    fields: dict[str, bytes] = {}
+    text: str | None = None  # name of the text field being read
 
     with dst.open("wb") as out:
         def header_end() -> None:
@@ -75,20 +81,26 @@ async def _receive(request: Request, dst: Path, limit: int, too_big: str) -> tup
             hdr["field"] = hdr["value"] = b""
 
         def headers_done() -> None:
-            nonlocal writing
+            nonlocal writing, text
             _, disp = parse_options_header(headers.get(b"content-disposition"))
             writing = not part and disp.get(b"name") == b"file" and b"filename" in disp
             if writing:
                 part["name"] = disp[b"filename"].decode(errors="replace")
                 part["type"] = headers.get(b"content-type", b"").decode(errors="replace")
+            name = disp.get(b"name", b"").decode(errors="replace")
+            text = name if b"filename" not in disp and name in TEXT_FIELDS and name not in fields else None
+            if text:
+                fields[text] = b""
 
         def data(b: bytes, s: int, e: int) -> None:
             if writing:
                 out.write(b[s:e])
+            elif text:
+                fields[text] = (fields[text] + b[s:e])[:TEXT_MAX + 1]
 
         def part_end() -> None:
-            nonlocal writing
-            writing = False
+            nonlocal writing, text
+            writing, text = False, None
             headers.clear()
 
         parser = MultipartParser(opts[b"boundary"], {
@@ -111,16 +123,32 @@ async def _receive(request: Request, dst: Path, limit: int, too_big: str) -> tup
             raise HTTPException(413, too_big)
     if not part:
         raise HTTPException(422, NO_FILE)
-    return part["name"], part["type"]
+    return part["name"], part["type"], fields
 
 
-async def _save_upload(request: Request, cfg: Settings, too_big: str) -> tuple[str, str]:
+def _brief(fields: dict[str, bytes]) -> dict | None:
+    """The optional edit style (one of planner.STYLES) and goal (plain text, at most 200 characters), or 422."""
+    try:
+        style = fields.get("style", b"").decode().strip()
+        goal = " ".join(fields.get("goal", b"").decode().split())
+    except UnicodeDecodeError:
+        raise HTTPException(422, "Style and goal must be plain text") from None
+    if style and style not in planner.STYLES:
+        raise HTTPException(422, f"Unknown style. Pick one of: {', '.join(planner.STYLES)}")
+    if len(goal) > planner.GOAL_MAX:
+        raise HTTPException(422, f"The goal is too long: at most {planner.GOAL_MAX} characters")
+    brief = {k: v for k, v in (("style", style), ("goal", goal)) if v}
+    return brief or None
+
+
+async def _save_upload(request: Request, cfg: Settings, too_big: str) -> tuple[str, str, dict | None]:
     """Write the upload into a new project folder and check it is a video we can edit. Nothing is left on failure."""
     project_id = uuid.uuid4().hex
     d = pipeline.project_dir(cfg, project_id)
     d.mkdir(parents=True)
     try:
-        name, ctype = await _receive(request, d / "source", cfg.max_upload_bytes, too_big)
+        name, ctype, fields = await _receive(request, d / "source", cfg.max_upload_bytes, too_big)
+        brief = _brief(fields)
         name = Path(name or "video").name
         if Path(name).suffix.lower() not in VIDEO_EXT and not ctype.startswith("video/"):
             raise HTTPException(415, "Upload an MP4, MOV or WEBM video")
@@ -134,19 +162,20 @@ async def _save_upload(request: Request, cfg: Settings, too_big: str) -> tuple[s
     except BaseException:
         await asyncio.to_thread(shutil.rmtree, d, True)
         raise
-    return project_id, name
+    return project_id, name, brief
 
 
 @router.post("", response_model=ProjectRead, status_code=201)
 async def upload(request: Request, bg: BackgroundTasks, s: Session, cfg: Cfg) -> Project:
-    """One multipart field "file". The body is parsed here, after the size check, not by FastAPI before it."""
+    """Multipart field "file", optional "style" and "goal" (#100). The body is parsed here, after the size check,
+    not by FastAPI before it."""
     too_big = f"The file is larger than {_gb(cfg.max_upload_bytes)}"
     length = request.headers.get("content-length", "")
     if length.isdigit() and int(length) > cfg.max_upload_bytes + 64 * 1024:  # + multipart headers
         raise HTTPException(413, too_big)  # refused before a byte of the body is read
-    project_id, name = await _save_upload(request, cfg, too_big)
+    project_id, name, brief = await _save_upload(request, cfg, too_big)
 
-    p = Project(id=project_id, filename=name, status="uploaded")
+    p = Project(id=project_id, filename=name, status="uploaded", brief=brief)
     s.add(p)
     await s.commit()
     bg.add_task(pipeline.run, project_id, request.app.state.sessionmaker, cfg)

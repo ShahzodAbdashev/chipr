@@ -70,5 +70,6 @@ class ProjectRead(BaseModel):
     duration: float | None
     meta: dict | None
     report: dict | None
+    brief: dict | None
     renders: dict | None
     ops: list[OpRead]
