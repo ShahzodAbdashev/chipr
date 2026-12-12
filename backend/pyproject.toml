@@ -23,8 +23,11 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.8",
 ]
-# scripts/seed_from_video.py only (local Whisper, ~300 MB): uv sync --group seed
+# local Whisper (services/whisper.py, scripts/seed_from_video.py), development only; production: uv sync --no-dev --no-group seed
 seed = ["faster-whisper>=1.2.1"]
+
+[tool.uv]
+default-groups = ["dev", "seed"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
