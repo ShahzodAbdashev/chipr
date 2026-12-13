@@ -33,6 +33,7 @@ from app.services import (
     rules,
     scribe,
     timeline,
+    whisper,
 )
 from app.services.rules import Op
 
@@ -263,8 +264,26 @@ async def _run_pipeline(project_id: str, sm: async_sessionmaker[AsyncSession], s
                     t = json.loads(seed.read_text())
                     words, events = t["words"], t.get("events", [])
                     await emit("speech", "done", 100, f"{len(words)} words · seed transcript (dev)")
+                elif settings.whisper_model:
+                    await emit("speech", "working", 20, f"Writing the transcript locally (Whisper {settings.whisper_model}, dev)")
+                    try:
+                        t = await asyncio.to_thread(whisper.transcribe, d / "audio16k.wav", settings.whisper_model,
+                                                    settings.whisper_lang)
+                        if settings.llm_backend and t["words"]:
+                            await emit("speech", "working", 80, "Fixing Uzbek spelling")
+                            try:
+                                t, _ = await whisper.spell_fix(t, settings)
+                            except Exception:  # Whisper's own words are still usable
+                                log.exception("whisper spelling fix failed")
+                        (d / "transcript.json").write_text(json.dumps(t, ensure_ascii=False))
+                        words, events = t["words"], []
+                        await emit("speech", "done", 100, f"{len(words)} words · {t['language'] or '?'} · local Whisper (dev)")
+                    except Exception as e:
+                        log.exception("whisper failed")
+                        await emit("speech", "failed", 100, f"Transcript failed: {type(e).__name__}")
+                        degraded.append("transcript")
                 else:
-                    await emit("speech", "skipped", 100, "No ELEVENLABS_API_KEY set")
+                    await emit("speech", "skipped", 100, "No ELEVENLABS_API_KEY or WHISPER_MODEL set")
 
                 # 3 · pauses
                 await emit("tone", "working", 30, "Listening for pauses")

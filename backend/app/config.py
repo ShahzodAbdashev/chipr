@@ -22,6 +22,9 @@ class Settings(BaseSettings):
 
     elevenlabs_api_key: str = ""
     scribe_model: str = "scribe_v2"
+    # dev without Scribe: local faster-whisper (e.g. large-v3, ~3 min per 100 s on CPU) + Claude spelling fix; "" off
+    whisper_model: str = ""
+    whisper_lang: str = "uz"
     anthropic_api_key: str = ""
     llm_backend: str = "cli"  # "cli" Claude Code subscription (dev) · "api" Claude API (production) · "" off
     llm_model: str = "claude-opus-5-5"
@@ -43,6 +46,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _llm_backend_fits_env(self) -> "Settings":
         # Claude Code subscription may not serve customers: production must use the API key.
+        if self.app_env == "production" and self.whisper_model:
+            raise ValueError("WHISPER_MODEL is for development only")
         if self.app_env == "production" and self.llm_backend != "api":
             raise ValueError("APP_ENV=production needs LLM_BACKEND=api")
         if self.llm_backend == "api" and not self.anthropic_api_key:
