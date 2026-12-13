@@ -36,7 +36,7 @@ test('analyzing: an activity feed of pipeline steps, then the draft link', async
   await draft.getByText(/Draft 1 ready/).click()
   await expect(draft.getByText(/\d+ edits · rendering Draft 1/)).toBeVisible()
   // skipped steps say why
-  await expect(step('Speech agent')).toContainText('Skipped · No ELEVENLABS_API_KEY set')
+  await expect(step('Speech agent')).toContainText('Skipped · No ELEVENLABS_API_KEY or WHISPER_MODEL set')
   await expect(step('Animation agent')).toContainText('Skipped · Needs a transcript and LLM_BACKEND')
   await expect(step('Music agent')).toContainText('Skipped · Not built yet')
   await expect(feed.getByText('Failed')).toHaveCount(0)
