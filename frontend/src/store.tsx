@@ -33,6 +33,8 @@ export interface Project {
   report?: Report
   draft?: RenderState
   size?: { width: number; height: number } // source video, from the backend
+  goal?: string   // one-line goal typed on Upload; kept here only, not sent to the backend or the AI yet (#90)
+  preset?: string // preset chip picked on Upload (Lesson, Talk, ...); same, not used by the AI yet
 }
 
 interface Store {
@@ -58,8 +60,8 @@ export const defaultProject: Project = {
 }
 
 /** A just-uploaded video: nothing of the previous project (edits, report, draft) is kept, even if analysis fails (#59). */
-export const uploadedProject = (fileName: string, projectId: string): Project => ({
-  fileName, title: fileName.replace(/\.[^.]+$/, ''), projectId,
+export const uploadedProject = (fileName: string, projectId: string, brief: Pick<Project, 'goal' | 'preset'> = {}): Project => ({
+  fileName, title: fileName.replace(/\.[^.]+$/, ''), projectId, ...brief,
   rawDuration: '00:00', draftDuration: '00:00', decisions: {}, version: 'd1', edits: [],
 })
 
